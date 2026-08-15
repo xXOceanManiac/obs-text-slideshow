@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace {
 
@@ -233,19 +234,19 @@ WrappedBlock buildWrappedBlock(const std::string &text,
 			       float line_spacing, bool balance_lines,
 			       bool preserve_line_breaks, float maximum_height)
 {
-	WrappedBlock result = {{}, target_font_size, line_spacing};
 	const std::string flow_text =
 		preserve_line_breaks ? text : collapseWhitespace(text);
 	if (trim(flow_text).empty())
-		return result;
+		return {{}, target_font_size, line_spacing};
 
 	float font_size = target_font_size;
 	for (;;) {
-		result.lines = wrapText(
+		std::vector<std::string> lines = wrapText(
 			flow_text,
 			estimatedCharacters(bounds, font_size, width_estimate),
 			balance_lines);
-		result.font_size = font_size;
+		WrappedBlock result = {
+			std::move(lines), font_size, line_spacing};
 		if (result.height() <= maximum_height ||
 		    font_size <= minimum_font_size)
 			return result;
@@ -577,9 +578,11 @@ overlay_build_text_items(OverlayPreset preset, const OverlayContent &content,
 			overlay_style::SPEAKER_NAME_LINE_SPACING, false, true,
 			layout.text_safe.height);
 
-		WrappedBlock detail = {{}, 0.0f,
-				       overlay_style::LOWER_THIRD_LINE_SPACING};
-		if (!trim(content.secondary).empty()) {
+		const WrappedBlock detail = [&]() {
+			if (trim(content.secondary).empty())
+				return WrappedBlock{
+					{}, 0.0f,
+					overlay_style::LOWER_THIRD_LINE_SPACING};
 			const float detail_target = canvas_height *
 				overlay_style::SPEAKER_DETAIL_FONT_SCALE;
 			const float detail_minimum = canvas_height *
@@ -595,14 +598,14 @@ overlay_build_text_items(OverlayPreset preset, const OverlayContent &content,
 			const float detail_font = single_semantic_line
 				? fitted
 				: detail_target;
-			detail = buildWrappedBlock(
+			return buildWrappedBlock(
 				content.secondary, layout.text_safe, detail_font,
 				detail_minimum,
 				overlay_style::
 					SPEAKER_DETAIL_FONT_WIDTH_ESTIMATE,
 				overlay_style::LOWER_THIRD_LINE_SPACING, false,
 				true, layout.text_safe.height - name.height());
-		}
+		}();
 
 		const float gap = detail.lines.empty()
 			? 0.0f
