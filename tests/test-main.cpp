@@ -92,6 +92,15 @@ void testTokenizer()
 	multichar_delim_strtok(buffer.data(), "*", tokens);
 	check(tokens.size() == 1 && std::string(tokens[0]) == input,
 	      "delimiter text not on its own line remains content");
+
+	input = "alpha\n\nbeta";
+	buffer.assign(input.begin(), input.end());
+	buffer.push_back('\0');
+	tokens.clear();
+	multichar_delim_strtok(buffer.data(), "", tokens);
+	check(tokens.size() == 2 && std::string(tokens[0]) == "alpha" &&
+		std::string(tokens[1]) == "beta",
+	      "empty custom delimiter safely uses blank separator lines");
 }
 
 void testDefaultFileParsing()
@@ -126,6 +135,14 @@ void testCustomFileParsing()
 	      "custom delimiter split across 255-byte chunks is recovered");
 	freeTexts(texts);
 	std::filesystem::remove(boundary_path);
+
+	const auto empty_delimiter_path =
+		writeFixture("empty-delimiter.txt", "first\n\nsecond");
+	load_text_from_file(texts, empty_delimiter_path.string().c_str(), "");
+	check(textsEqual(texts, {"first", "second"}),
+	      "empty custom delimiter file input is handled without a crash");
+	freeTexts(texts);
+	std::filesystem::remove(empty_delimiter_path);
 }
 
 void testEmptyAndUtf16Files()
