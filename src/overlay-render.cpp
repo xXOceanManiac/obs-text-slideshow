@@ -165,7 +165,7 @@ void placeTextSource(obs_scene_t *scene, obs_source_t *source,
 
 obs_source_t *overlay_create_slide_source(
 	const char *file_path, const char *text, obs_data_t *slideshow_settings,
-	OverlayTextSourceFactory text_source_factory)
+	OverlayTextSourceFactory text_source_factory, obs_source_t *owner_source)
 {
 	if (!slideshow_settings || !text_source_factory)
 		return nullptr;
@@ -189,7 +189,20 @@ obs_source_t *overlay_create_slide_source(
 	const std::vector<OverlayTextItem> items =
 		overlay_build_text_items(preset, content, layout);
 
-	obs_scene_t *scene = obs_scene_create_private(nullptr);
+	obs_canvas_t *canvas = owner_source
+		? obs_source_get_canvas(owner_source)
+		: nullptr;
+	if (canvas && obs_canvas_removed(canvas)) {
+		obs_canvas_release(canvas);
+		canvas = nullptr;
+	}
+	if (!canvas)
+		canvas = obs_get_main_canvas();
+	if (!canvas)
+		return nullptr;
+
+	obs_scene_t *scene = obs_canvas_scene_create(canvas, nullptr);
+	obs_canvas_release(canvas);
 	if (!scene)
 		return nullptr;
 
@@ -204,6 +217,7 @@ obs_source_t *overlay_create_slide_source(
 
 	obs_source_t *scene_source =
 		obs_source_get_ref(obs_scene_get_source(scene));
+	obs_canvas_scene_remove(scene);
 	obs_scene_release(scene);
 	return scene_source;
 }

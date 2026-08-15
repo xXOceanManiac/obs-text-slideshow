@@ -171,7 +171,8 @@ struct text_slideshow {
 };
 
 typedef obs_source_t *(*text_source_create)(const char *path, const char *text,
-					    obs_data_t *text_ss_settings);
+					    obs_data_t *text_ss_settings,
+					    obs_source_t *owner_source);
 typedef void (*set_text_alignment)(obs_source_t *transition,
 				   obs_data_t *text_ss_settings);
 

@@ -146,7 +146,8 @@ static void add_text_src(struct text_slideshow *text_ss, struct darray *array,
 		new_source = get_source(&new_text_data.da, file_path, text,
 					overlay_preset, canvas);
 	if (!new_source)
-		new_source = (*text_creator)(file_path, text, settings);
+		new_source = (*text_creator)(file_path, text, settings,
+					     text_ss->source);
 
 	if (new_source) {
 		obs_source_update(new_source, settings);

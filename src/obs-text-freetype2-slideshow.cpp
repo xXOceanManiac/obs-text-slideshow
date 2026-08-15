@@ -150,14 +150,16 @@ static obs_source_t *create_freetype2_overlay_text(
 }
 
 static obs_source_t *create_freetype2(const char *file_path, const char *text,
-				      obs_data_t *text_ss_settings)
+				      obs_data_t *text_ss_settings,
+				      obs_source_t *owner_source)
 {
 	if (!overlay_preset_is_modern(
 		    overlay_preset_from_settings(text_ss_settings)))
 		return create_freetype2_legacy(file_path, text,
 					       text_ss_settings);
 	return overlay_create_slide_source(file_path, text, text_ss_settings,
-					   create_freetype2_overlay_text);
+					   create_freetype2_overlay_text,
+					   owner_source);
 }
 
 inline static void update_freetype2_alignment(obs_source_t *transition,

@@ -58,8 +58,33 @@ endforeach()
 
 require_contains(
   "${renderer}"
-  "obs_scene_create_private(nullptr)"
-  "modern slides are not composed as transparent private OBS scenes"
+  "obs_source_get_canvas(owner_source)"
+  "modern slide composition does not prefer the owning source canvas"
+)
+require_contains(
+  "${renderer}"
+  "obs_get_main_canvas()"
+  "modern slide composition has no referenced main-canvas fallback"
+)
+require_contains(
+  "${renderer}"
+  "obs_canvas_scene_create(canvas, nullptr)"
+  "modern slides are not created with the OBS 32 canvas-aware API"
+)
+require_contains(
+  "${renderer}"
+  "obs_canvas_scene_remove(scene)"
+  "internal modern scenes are not detached from their owning canvas"
+)
+require_contains(
+  "${renderer}"
+  "obs_canvas_release(canvas)"
+  "modern scene creation does not release its strong canvas reference"
+)
+require_absent(
+  "${renderer}"
+  "obs_scene_create_private("
+  "modern scenes still use the canvas-less constructor"
 )
 require_contains(
   "${renderer}"
