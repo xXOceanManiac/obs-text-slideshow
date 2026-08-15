@@ -57,6 +57,7 @@ sudo apt install cmake ninja-build pkg-config libobs-dev libsimde-dev qt6-base-d
 
 cmake --preset ubuntu-x86_64
 cmake --build --preset ubuntu-x86_64 --parallel
+ctest --preset ubuntu-x86_64
 ```
 
 The staged plugin and locale files are written beneath `build_x86_64/rundir/RelWithDebInfo`.
@@ -68,6 +69,7 @@ Install Visual Studio 2022 with the Desktop development with C++ workload, Windo
 ```
 cmake --preset windows-x64
 cmake --build --preset windows-x64 --parallel
+ctest --preset windows-x64
 ```
 
 The staged plugin and locale files are written beneath `build_x64/rundir/RelWithDebInfo`.

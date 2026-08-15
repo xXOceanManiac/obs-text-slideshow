@@ -21,6 +21,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <algorithm>
 #include <new>
 #include "files.h"
+#include "slideshow-state.h"
 
 using std::vector;
 
@@ -809,8 +810,9 @@ void text_ss_video_tick(void *data, float seconds)
 		return;
 	}
 
-	if (text_ss->pause_on_deactivate || text_ss->manual || text_ss->stop ||
-	    text_ss->paused)
+	if (!slideshow_should_advance(text_ss->pause_on_deactivate,
+				      text_ss->manual, text_ss->stop,
+				      text_ss->paused))
 		return;
 
 	/* ----------------------------------------------------- */
@@ -851,8 +853,9 @@ void text_ss_video_tick(void *data, float seconds)
 			}
 			text_ss->cur_item = next;
 
-		} else if (++text_ss->cur_item >= text_ss->text_srcs.num) {
-			text_ss->cur_item = 0;
+		} else {
+			text_ss->cur_item = slideshow_next_index(
+				text_ss->cur_item, text_ss->text_srcs.num);
 		}
 
 		if (text_ss->text_srcs.num)
@@ -1136,8 +1139,8 @@ void text_ss_next_slide(void *data)
 	    obs_transition_get_time(text_ss->transition) < 1.0f)
 		return;
 
-	if (++text_ss->cur_item >= text_ss->text_srcs.num)
-		text_ss->cur_item = 0;
+	text_ss->cur_item = slideshow_next_index(text_ss->cur_item,
+						 text_ss->text_srcs.num);
 
 	do_transition(text_ss, false);
 }
@@ -1150,10 +1153,8 @@ void text_ss_previous_slide(void *data)
 	    obs_transition_get_time(text_ss->transition) < 1.0f)
 		return;
 
-	if (text_ss->cur_item == 0)
-		text_ss->cur_item = text_ss->text_srcs.num - 1;
-	else
-		--text_ss->cur_item;
+	text_ss->cur_item = slideshow_previous_index(
+		text_ss->cur_item, text_ss->text_srcs.num);
 
 	do_transition(text_ss, false);
 }

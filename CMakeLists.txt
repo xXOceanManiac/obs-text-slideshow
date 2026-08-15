@@ -4,6 +4,8 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/common/bootstrap.cmake" NO_POLICY_SCO
 
 project(${_name} VERSION ${_version} LANGUAGES C CXX)
 
+include(CTest)
+
 option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
 option(ENABLE_QT "Use Qt functionality" ON)
 
@@ -41,6 +43,8 @@ target_sources(
     src/obs-text-slideshow-dock.h
     src/obs-text-slideshow-dock.ui
     src/plugin-main.cpp
+    src/slideshow-state.cpp
+    src/slideshow-state.h
     src/utils.cpp
     src/utils.h
     "${CMAKE_CURRENT_BINARY_DIR}/plugin-macros.generated.h"
@@ -53,3 +57,7 @@ endif()
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
+
+if(BUILD_TESTING)
+  add_subdirectory(tests)
+endif()

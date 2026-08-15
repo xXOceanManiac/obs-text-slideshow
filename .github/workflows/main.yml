@@ -30,6 +30,9 @@ jobs:
       - name: Build
         run: cmake --build --preset ubuntu-ci-x86_64 --parallel
 
+      - name: Test
+        run: ctest --preset ubuntu-ci-x86_64
+
       - name: Verify runtime symbols
         run: ldd -r build_x86_64/obs-text-slideshow.so
 
@@ -57,6 +60,9 @@ jobs:
 
       - name: Build
         run: cmake --build --preset windows-ci-x64 --parallel
+
+      - name: Test
+        run: ctest --preset windows-ci-x64
 
       - name: Upload plugin artifact
         uses: actions/upload-artifact@v4

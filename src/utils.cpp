@@ -8,7 +8,7 @@ unsigned char multichar_delim_strtok(char *str, const char *delim,
 {
 	unsigned char return_flags = 0;
 
-	if (!str) {
+	if (!str || !delim) {
 		return_flags |= STRTOK_ERROR;
 		return return_flags;
 	}
@@ -16,68 +16,50 @@ unsigned char multichar_delim_strtok(char *str, const char *delim,
 	// Add '\n' to start of delim
 	size_t delim_len = strlen(delim);
 	char *extended_delim = (char *)bzalloc(1 + delim_len + 1);
+	if (!extended_delim)
+		return STRTOK_ERROR;
+
 	extended_delim[0] = '\n';
-#ifdef _WIN32
-	strncpy_s(extended_delim + 1, delim_len + 1, delim, delim_len);
-#else
 	memcpy(extended_delim + 1, delim, delim_len);
-#endif
 
 	size_t len = strlen(str);
-	size_t increment = 0;
-	bool add_next = true;
-
-	char *curr = str;
-	char *ret = strstr(curr, extended_delim);
+	const size_t marker_len = delim_len + 1;
+	char *token_start = str;
+	char *search_start = str;
+	char *ret = strstr(search_start, extended_delim);
 	while (ret) {
+		char *after_marker = ret + marker_len;
+		char *next_token = NULL;
 
-		// what we want to check for
-		// \n*\n or \n*\r\n or \r\n*\n or \r\n*\r\n
-
-		if (ret + delim_len + 1 < str + len &&
-		    ret[delim_len + 1] == '\n') {
-			// '\n*\n' case
-			increment = delim_len + 2;
-
-		} else if (ret + delim_len + 2 < str + len &&
-			   ret[delim_len + 1] == '\r' &&
-			   ret[delim_len + 2] == '\n') {
-			// '\n*\r\n' case
-			increment = delim_len + 3;
-
+		if (after_marker < str + len && *after_marker == '\n') {
+			next_token = after_marker + 1;
+		} else if (after_marker + 1 < str + len &&
+			   after_marker[0] == '\r' &&
+			   after_marker[1] == '\n') {
+			next_token = after_marker + 2;
 		} else {
-			// '\n*' false delim
-			if (ret == str) {
-				// very start
-				output.push_back(str);
-				add_next = false;
-			}
-
-			curr = ret + delim_len + 1;
-			ret = strstr(curr, extended_delim);
+			search_start = after_marker;
+			ret = strstr(search_start, extended_delim);
 			continue;
 		}
 
-		if (ret != str) {
-			// delim is not at the very start
-			*(ret - 1) = 0;
-
-			if (add_next) {
-				output.push_back(curr);
-			} else {
-				add_next = true;
-			}
-		} else {
+		if (ret == str) {
 			return_flags |= START_WITH_DELIM;
+		} else if (ret > token_start) {
+			char *token_end = ret;
+			if (token_end > token_start && token_end[-1] == '\r')
+				--token_end;
+			*token_end = 0;
+			output.push_back(token_start);
 		}
 
-		curr = ret + increment;
-
-		ret = strstr(curr, extended_delim);
+		token_start = next_token;
+		search_start = next_token;
+		ret = strstr(search_start, extended_delim);
 	}
 
-	if (curr < str + len) {
-		output.push_back(curr);
+	if (token_start < str + len) {
+		output.push_back(token_start);
 	} else {
 		return_flags |= END_WITH_DELIM;
 	}
