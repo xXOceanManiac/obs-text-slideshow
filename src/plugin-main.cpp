@@ -42,7 +42,7 @@ bool obs_module_load(void)
 		static_cast<QMainWindow *>(obs_frontend_get_main_window());
 	obs_frontend_push_ui_translation(obs_module_get_string);
 	auto *tmp = new TextSlideshowDock(main_window);
-	obs_frontend_add_dock(tmp);
+	obs_frontend_add_custom_qdock("obs-text-slideshow", tmp);
 	obs_frontend_pop_ui_translation();
 
 	blog(LOG_INFO, "plugin loaded successfully (version %s)",

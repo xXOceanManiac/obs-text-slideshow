@@ -7,8 +7,6 @@
 
 Inspired by the built in [image slideshow](https://github.com/obsproject/obs-studio/blob/master/plugins/image-source/obs-slideshow.c), except for text sources instead. Both Free Type 2 and GDI+ are supported. Useful for displaying song lyrics, captions, etc.
 
-Note: This plugin is not under active development and has not been updated to support OBS 28.0 as I do not have time at the moment. If you wish to continue development of this plugin, feel free to fork the repo
-
 ## Usage
 This plugin functions exactly as the built in [image slideshow](https://github.com/obsproject/obs-studio/blob/master/plugins/image-source/obs-slideshow.c) plugin, except instead of transitioning between image sources it transitions between text sources instead. Simply click the add source button and add the Text Slide Show source. Text sources can be added manually using the default `Slide Texts` box or read from file by selecting the read from file option and specifying the file path(s). The expected format of the text file(s) is described [below](https://github.com/jbwong05/obs-text-slideshow#text-file-format). Transitioning between text sources manually can be done using OBS's media controls or using the built in [dock](https://github.com/jbwong05/obs-text-slideshow#dock).
 
@@ -46,26 +44,33 @@ Note: The Windows and macOS installers are currently unsigned because I don't ha
 
 ## Building from Source
 
-### Windows
+The supported build uses CMake presets and Qt 6. It targets OBS Studio 32.2.1 or later.
+
+### Ubuntu 24.04
+
+Install the build dependencies from the official OBS PPA, then configure and build without elevated privileges:
+
 ```
-git clone https://github.com/jbwong05/obs-text-slideshow.git
-cd obs-text-slideshow
-./.github/scripts/Build-Windows.ps1
+sudo add-apt-repository ppa:obsproject/obs-studio
+sudo apt update
+sudo apt install cmake ninja-build pkg-config libobs-dev libsimde-dev qt6-base-dev
+
+cmake --preset ubuntu-x86_64
+cmake --build --preset ubuntu-x86_64 --parallel
 ```
 
-### Linux
+The staged plugin and locale files are written beneath `build_x86_64/rundir/RelWithDebInfo`.
+
+### Windows 11 x64
+
+Install Visual Studio 2022 with the Desktop development with C++ workload, Windows 11 SDK 10.0.26100.0, Git, and CMake 3.28 or newer. The configure preset downloads the pinned OBS 32.2.1 SDK sources and matching OBS/Qt dependencies into the ignored `.deps` directory.
+
 ```
-git clone https://github.com/jbwong05/obs-text-slideshow.git
-cd obs-text-slideshow
-./.github/scripts/build-linux.sh
+cmake --preset windows-x64
+cmake --build --preset windows-x64 --parallel
 ```
 
-### OS X (Not supported at the moment)
-```
-git clone https://github.com/jbwong05/obs-text-slideshow.git
-cd obs-text-slideshow
-./.github/scripts/build-macos.sh
-```
+The staged plugin and locale files are written beneath `build_x64/rundir/RelWithDebInfo`.
 
 ## Possible future work
 - [x] Text input from files (UTF-8)

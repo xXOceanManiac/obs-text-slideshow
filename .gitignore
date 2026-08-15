@@ -6,6 +6,8 @@
 /build64/
 /release/
 /installer/Output/
+/.deps/
+/cmake/.CMakeBuildNumber
 
 .vscode
 .idea
