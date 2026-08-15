@@ -28,6 +28,7 @@ OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
 
 static constexpr char TEXT_SLIDESHOW_DOCK_ID[] = "obs-text-slideshow";
+static constexpr char TEXT_SLIDESHOW_DOCK_TITLE[] = "OBS Text Slide Show";
 static QPointer<TextSlideshowDock> text_slideshow_dock;
 
 extern void load_text_freetype2_slideshow();
@@ -42,8 +43,8 @@ bool obs_module_load(void)
 		static_cast<QMainWindow *>(obs_frontend_get_main_window());
 	obs_frontend_push_ui_translation(obs_module_get_string);
 	auto *dock = new TextSlideshowDock(main_window);
-	const bool dock_added = obs_frontend_add_custom_qdock(
-		TEXT_SLIDESHOW_DOCK_ID, dock);
+	const bool dock_added = obs_frontend_add_dock_by_id(
+		TEXT_SLIDESHOW_DOCK_ID, TEXT_SLIDESHOW_DOCK_TITLE, dock);
 	obs_frontend_pop_ui_translation();
 
 	if (!dock_added) {
@@ -52,6 +53,7 @@ bool obs_module_load(void)
 		return false;
 	}
 
+	// OBS owns the content widget after successful registration.
 	text_slideshow_dock = dock;
 	load_text_freetype2_slideshow();
 #ifdef _WIN32
@@ -66,8 +68,8 @@ bool obs_module_load(void)
 void obs_module_unload()
 {
 	if (text_slideshow_dock) {
+		// Removing OBS's wrapper destroys its content and clears QPointer.
 		obs_frontend_remove_dock(TEXT_SLIDESHOW_DOCK_ID);
-		delete text_slideshow_dock.data();
 		text_slideshow_dock = nullptr;
 	}
 

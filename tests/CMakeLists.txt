@@ -22,3 +22,11 @@ target_compile_definitions(
 )
 
 add_test(NAME obs-text-slideshow-logic COMMAND obs-text-slideshow-tests)
+
+add_test(
+  NAME obs-text-slideshow-dock-contract
+  COMMAND
+    "${CMAKE_COMMAND}"
+    -DPROJECT_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/..
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check-dock-registration.cmake"
+)

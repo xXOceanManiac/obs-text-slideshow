@@ -18,6 +18,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "obs-text-slideshow-dock.h"
 #include <QMetaObject>
+#include <QPointer>
 #include <unordered_set>
 
 using std::unordered_set;
@@ -338,9 +339,13 @@ static void callback(void *data, calldata_t *cd)
 	UNUSED_PARAMETER(cd);
 
 	TextSlideshowDock *dock = reinterpret_cast<TextSlideshowDock *>(data);
+	QPointer<TextSlideshowDock> guarded_dock(dock);
 	QMetaObject::invokeMethod(
 		dock,
-		[dock]() {
+		[guarded_dock]() {
+			TextSlideshowDock *dock = guarded_dock.data();
+			if (!dock)
+				return;
 			dock->refreshPreview();
 			dock->refreshProgram();
 		},
@@ -348,7 +353,7 @@ static void callback(void *data, calldata_t *cd)
 }
 
 TextSlideshowDock::TextSlideshowDock(QWidget *parent)
-	: QDockWidget(parent), ui(new Ui::TextSlideshowDock)
+	: QWidget(parent), ui(new Ui::TextSlideshowDock)
 {
 	ui->setupUi(this);
 	preview_active_slideshow.source = NULL;
@@ -372,8 +377,6 @@ TextSlideshowDock::TextSlideshowDock(QWidget *parent)
 		&TextSlideshowDock::programTransition);
 
 	obs_frontend_add_event_callback(OBSFrontendEventWrapper, this);
-
-	hide();
 }
 
 TextSlideshowDock::~TextSlideshowDock()
