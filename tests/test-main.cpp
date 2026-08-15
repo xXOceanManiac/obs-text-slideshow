@@ -345,6 +345,10 @@ void testOverlayLayouts()
 			if (preset == OverlayPreset::HymnLyrics) {
 				const float share = layout.banner.height /
 						    static_cast<float>(canvas.height);
+				check(nearlyEqual(
+					      share,
+					      overlay_style::HYMN_BANNER_HEIGHT),
+				      "hymn banner retains its exact 26 percent height");
 				check(share >= 0.25f && share <= 0.30f,
 				      "hymn banner uses the lower 25-30 percent");
 				check(nearlyEqual(

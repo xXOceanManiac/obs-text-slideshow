@@ -108,6 +108,11 @@ require_contains(
 )
 require_contains(
   "${gdiplus}"
+  "obs_data_set_bool(settings, S_EXTENTS, false);"
+  "GDI+ modern children enable native extents"
+)
+require_contains(
+  "${gdiplus}"
   "obs_data_set_bool(settings, S_EXTENTS_WRAP, false);"
   "GDI+ modern children are allowed to wrap shared-model lines"
 )
