@@ -201,77 +201,79 @@ std::vector<std::string> wrapText(const std::string &text,
 	return result;
 }
 
-void appendFlowItems(std::vector<OverlayTextItem> &items,
-		     const std::string &text, OverlayTextRole role,
-		     OverlayTextAlignment alignment, const OverlayRect &bounds,
-		     float base_font_size, size_t minimum_slots,
-		     float width_estimate, float line_spacing,
-		     bool balance_lines = false)
+std::string collapseWhitespace(const std::string &text)
 {
-	const std::vector<std::string> lines = wrapText(
-		text, estimatedCharacters(bounds, base_font_size,
-					  width_estimate),
-		balance_lines);
-	if (lines.empty())
-		return;
-
-	const size_t fit_count = std::max(minimum_slots, lines.size());
-	const float available_font = bounds.height /
-		(static_cast<float>(fit_count) * line_spacing);
-	float font_size = std::min(base_font_size, available_font);
-	if (available_font >= overlay_style::MIN_FONT_SIZE)
-		font_size = std::max(font_size, overlay_style::MIN_FONT_SIZE);
-	font_size = std::max(1.0f, font_size);
-	const float line_height = font_size * line_spacing;
-	const float content_height =
-		line_height * static_cast<float>(lines.size());
-	const float start_y = bounds.y + (bounds.height - content_height) * 0.5f;
-
-	for (size_t index = 0; index < lines.size(); ++index) {
-		if (lines[index].empty())
+	std::string result;
+	for (const std::string &line : splitLines(text)) {
+		const std::string value = trim(line);
+		if (value.empty())
 			continue;
-		OverlayRect line_bounds = {
-			bounds.x,
-			start_y + line_height * static_cast<float>(index),
-			bounds.width,
-			line_height,
-		};
-		items.push_back(
-			{lines[index], role, alignment, line_bounds, font_size});
+		if (!result.empty())
+			result.push_back(' ');
+		result += value;
+	}
+	return result;
+}
+
+struct WrappedBlock {
+	std::vector<std::string> lines;
+	float font_size;
+	float line_spacing;
+
+	float height() const
+	{
+		return static_cast<float>(lines.size()) * font_size *
+		       line_spacing;
+	}
+};
+
+WrappedBlock buildWrappedBlock(const std::string &text,
+			       const OverlayRect &bounds, float target_font_size,
+			       float minimum_font_size, float width_estimate,
+			       float line_spacing, bool balance_lines,
+			       bool preserve_line_breaks, float maximum_height)
+{
+	WrappedBlock result = {{}, target_font_size, line_spacing};
+	const std::string flow_text =
+		preserve_line_breaks ? text : collapseWhitespace(text);
+	if (trim(flow_text).empty())
+		return result;
+
+	float font_size = target_font_size;
+	for (;;) {
+		result.lines = wrapText(
+			flow_text,
+			estimatedCharacters(bounds, font_size, width_estimate),
+			balance_lines);
+		result.font_size = font_size;
+		if (result.height() <= maximum_height ||
+		    font_size <= minimum_font_size)
+			return result;
+		font_size = std::max(minimum_font_size, font_size - 0.5f);
 	}
 }
 
-void appendSpeakerDetailItems(std::vector<OverlayTextItem> &items,
-			      const std::string &text,
-			      const OverlayRect &bounds,
-			      float target_font_size, float minimum_font_size)
+OverlayTextItem makeBlockItem(const WrappedBlock &block,
+			      OverlayTextRole role,
+			      OverlayTextAlignment alignment,
+			      OverlayFontWeight weight, float x, float y,
+			      float width)
 {
-	const std::vector<std::string> semantic_lines = splitLines(text);
-	if (semantic_lines.size() == 1 && !trim(text).empty()) {
-		const float estimated_width = static_cast<float>(
-			utf8CodepointCount(trim(text))) * target_font_size *
-			overlay_style::SPEAKER_FONT_WIDTH_ESTIMATE;
-		const float fitted_font = estimated_width > 0.0f
-			? target_font_size * bounds.width / estimated_width
-			: target_font_size;
-		if (fitted_font >= minimum_font_size) {
-			const float font_size = std::min(target_font_size, fitted_font);
-			const float line_height = font_size *
-				overlay_style::LOWER_THIRD_LINE_SPACING;
-			items.push_back({trim(text), OverlayTextRole::Secondary,
-					 OverlayTextAlignment::Left,
-					 {bounds.x,
-					  bounds.y + (bounds.height - line_height) * 0.5f,
-					  bounds.width, line_height},
-					 font_size});
-			return;
-		}
-	}
+	return {joinLines(block.lines, 0, block.lines.size()), role, alignment,
+		weight, {x, y, width, block.height()}, block.font_size};
+}
 
-	appendFlowItems(items, text, OverlayTextRole::Secondary,
-			OverlayTextAlignment::Left, bounds, target_font_size, 1,
-			overlay_style::SPEAKER_FONT_WIDTH_ESTIMATE,
-			overlay_style::LOWER_THIRD_LINE_SPACING);
+float fittedSingleLineFont(const std::string &text, float width,
+			   float target_font_size, float minimum_font_size,
+			   float width_estimate)
+{
+	const float estimated_width = static_cast<float>(
+		utf8CodepointCount(trim(text))) * target_font_size *
+		width_estimate;
+	const float fitted_font = estimated_width > 0.0f
+		? target_font_size * width / estimated_width
+		: target_font_size;
+	return std::clamp(fitted_font, minimum_font_size, target_font_size);
 }
 
 } // namespace
@@ -536,44 +538,133 @@ overlay_build_text_items(OverlayPreset preset, const OverlayContent &content,
 	const float canvas_height = static_cast<float>(layout.canvas.height);
 
 	if (preset == OverlayPreset::HymnLyrics) {
-		appendFlowItems(items, content.primary, OverlayTextRole::Lyrics,
-				OverlayTextAlignment::Center, layout.primary_text,
-				canvas_height * overlay_style::HYMN_FONT_SCALE, 2,
-				overlay_style::HYMN_FONT_WIDTH_ESTIMATE,
-				overlay_style::HYMN_LINE_SPACING);
+		const WrappedBlock lyrics = buildWrappedBlock(
+			content.primary, layout.primary_text,
+			canvas_height * overlay_style::HYMN_FONT_SCALE,
+			canvas_height * overlay_style::HYMN_MIN_FONT_SCALE,
+			overlay_style::HYMN_FONT_WIDTH_ESTIMATE,
+			overlay_style::HYMN_LINE_SPACING, false, true,
+			layout.primary_text.height);
+		const float start_y = layout.primary_text.y +
+			(layout.primary_text.height - lyrics.height()) * 0.5f;
+		const float line_height =
+			lyrics.font_size * lyrics.line_spacing;
+		for (size_t index = 0; index < lyrics.lines.size(); ++index) {
+			if (lyrics.lines[index].empty())
+				continue;
+			items.push_back({
+				lyrics.lines[index], OverlayTextRole::Lyrics,
+				OverlayTextAlignment::Center,
+				OverlayFontWeight::Medium,
+				{layout.primary_text.x,
+				 start_y + line_height * static_cast<float>(index),
+				 layout.primary_text.width, line_height},
+				lyrics.font_size,
+			});
+		}
 	} else if (preset == OverlayPreset::Speaker) {
-		OverlayRect primary = layout.primary_text;
-		if (content.secondary.empty())
-			primary = layout.text_safe;
-		appendFlowItems(items, content.primary, OverlayTextRole::Primary,
-				OverlayTextAlignment::Left, primary,
-				canvas_height *
-					overlay_style::SPEAKER_NAME_FONT_SCALE,
-				1, overlay_style::SPEAKER_FONT_WIDTH_ESTIMATE,
-				overlay_style::LOWER_THIRD_LINE_SPACING);
-		appendSpeakerDetailItems(
-			items, content.secondary, layout.secondary_text,
-			canvas_height * overlay_style::SPEAKER_DETAIL_FONT_SCALE,
-			canvas_height *
-				overlay_style::SPEAKER_DETAIL_MIN_SINGLE_LINE_SCALE);
-	} else if (preset == OverlayPreset::Quote) {
-		OverlayRect primary = layout.primary_text;
-		if (content.secondary.empty())
-			primary = layout.text_safe;
-		appendFlowItems(items, content.primary, OverlayTextRole::Primary,
-				OverlayTextAlignment::Left, primary,
-				canvas_height *
-					overlay_style::QUOTE_TEXT_FONT_SCALE,
-				1, overlay_style::QUOTE_FONT_WIDTH_ESTIMATE,
-				overlay_style::LOWER_THIRD_LINE_SPACING, true);
-		appendFlowItems(items, content.secondary,
-				OverlayTextRole::Secondary,
+		const float name_target =
+			canvas_height * overlay_style::SPEAKER_NAME_FONT_SCALE;
+		const float name_minimum = canvas_height *
+			overlay_style::SPEAKER_NAME_MIN_FONT_SCALE;
+		const float name_font = fittedSingleLineFont(
+			content.primary, layout.text_safe.width, name_target,
+			name_minimum,
+			overlay_style::SPEAKER_NAME_FONT_WIDTH_ESTIMATE);
+		const WrappedBlock name = buildWrappedBlock(
+			content.primary, layout.text_safe, name_font, name_minimum,
+			overlay_style::SPEAKER_NAME_FONT_WIDTH_ESTIMATE,
+			overlay_style::SPEAKER_NAME_LINE_SPACING, false, true,
+			layout.text_safe.height);
+
+		WrappedBlock detail = {{}, 0.0f,
+				       overlay_style::LOWER_THIRD_LINE_SPACING};
+		if (!trim(content.secondary).empty()) {
+			const float detail_target = canvas_height *
+				overlay_style::SPEAKER_DETAIL_FONT_SCALE;
+			const float detail_minimum = canvas_height *
+				overlay_style::
+					SPEAKER_DETAIL_MIN_SINGLE_LINE_SCALE;
+			const bool single_semantic_line =
+				splitLines(content.secondary).size() == 1;
+			const float fitted = fittedSingleLineFont(
+				content.secondary, layout.text_safe.width,
+				detail_target, detail_minimum,
+				overlay_style::
+					SPEAKER_DETAIL_FONT_WIDTH_ESTIMATE);
+			const float detail_font = single_semantic_line
+				? fitted
+				: detail_target;
+			detail = buildWrappedBlock(
+				content.secondary, layout.text_safe, detail_font,
+				detail_minimum,
+				overlay_style::
+					SPEAKER_DETAIL_FONT_WIDTH_ESTIMATE,
+				overlay_style::LOWER_THIRD_LINE_SPACING, false,
+				true, layout.text_safe.height - name.height());
+		}
+
+		const float gap = detail.lines.empty()
+			? 0.0f
+			: canvas_height *
+				  overlay_style::SPEAKER_BLOCK_GAP_SCALE;
+		const float group_height = name.height() + gap + detail.height();
+		float y = layout.text_safe.y +
+			  (layout.text_safe.height - group_height) * 0.5f;
+		if (!name.lines.empty()) {
+			items.push_back(makeBlockItem(
+				name, OverlayTextRole::Primary,
 				OverlayTextAlignment::Left,
-				layout.secondary_text,
-				canvas_height * overlay_style::
-					QUOTE_ATTRIBUTION_FONT_SCALE,
-				1, overlay_style::QUOTE_FONT_WIDTH_ESTIMATE,
-				overlay_style::LOWER_THIRD_LINE_SPACING);
+				OverlayFontWeight::Semibold, layout.text_safe.x, y,
+				layout.text_safe.width));
+			y += name.height() + gap;
+		}
+		if (!detail.lines.empty())
+			items.push_back(makeBlockItem(
+				detail, OverlayTextRole::Secondary,
+				OverlayTextAlignment::Left,
+				OverlayFontWeight::Regular, layout.text_safe.x, y,
+				layout.text_safe.width));
+	} else if (preset == OverlayPreset::Quote) {
+		WrappedBlock attribution = buildWrappedBlock(
+			content.secondary, layout.text_safe,
+			canvas_height *
+				overlay_style::QUOTE_ATTRIBUTION_FONT_SCALE,
+			canvas_height *
+				overlay_style::QUOTE_ATTRIBUTION_FONT_SCALE,
+			overlay_style::QUOTE_FONT_WIDTH_ESTIMATE,
+			overlay_style::LOWER_THIRD_LINE_SPACING, false, false,
+			layout.text_safe.height);
+		const float gap = attribution.lines.empty()
+			? 0.0f
+			: canvas_height *
+				  overlay_style::QUOTE_ATTRIBUTION_GAP_SCALE;
+		const WrappedBlock quote = buildWrappedBlock(
+			content.primary, layout.text_safe,
+			canvas_height * overlay_style::QUOTE_TEXT_FONT_SCALE,
+			canvas_height *
+				overlay_style::QUOTE_TEXT_MIN_FONT_SCALE,
+			overlay_style::QUOTE_FONT_WIDTH_ESTIMATE,
+			overlay_style::LOWER_THIRD_LINE_SPACING, true, false,
+			layout.text_safe.height - gap - attribution.height());
+		const float group_height =
+			quote.height() + gap + attribution.height();
+		float y = layout.text_safe.y +
+			  (layout.text_safe.height - group_height) * 0.5f;
+		if (!quote.lines.empty()) {
+			items.push_back(makeBlockItem(
+				quote, OverlayTextRole::Primary,
+				OverlayTextAlignment::Left,
+				OverlayFontWeight::Regular, layout.text_safe.x, y,
+				layout.text_safe.width));
+			y += quote.height() + gap;
+		}
+		if (!attribution.lines.empty())
+			items.push_back(makeBlockItem(
+				attribution, OverlayTextRole::Secondary,
+				OverlayTextAlignment::Left,
+				OverlayFontWeight::Semibold, layout.text_safe.x,
+				y, layout.text_safe.width));
 	}
 
 	return items;

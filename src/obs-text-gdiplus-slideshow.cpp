@@ -46,6 +46,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #define S_OUTLINE_SIZE "outline_size"
 #define S_OUTLINE_COLOR "outline_color"
 #define S_OUTLINE_OPACITY "outline_opacity"
+#define S_DROP_SHADOW "drop_shadow"
 #define S_CHATLOG_MODE "chatlog"
 #define S_CHATLOG_LINES "chatlog_lines"
 #define S_EXTENTS "extents"
@@ -116,6 +117,24 @@ static const char *gdiplus_getname(void *unused)
 {
 	UNUSED_PARAMETER(unused);
 	return obs_module_text("TextGdiplusSlideshow");
+}
+
+static const char *modern_font_style(OverlayFontWeight weight)
+{
+	switch (weight) {
+	case OverlayFontWeight::Medium:
+		return "Medium";
+	case OverlayFontWeight::Semibold:
+		return "Semibold";
+	case OverlayFontWeight::Regular:
+	default:
+		return "Regular";
+	}
+}
+
+static uint32_t modern_font_flags(OverlayFontWeight weight)
+{
+	return weight == OverlayFontWeight::Semibold ? OBS_FONT_BOLD : 0;
 }
 
 #define obs_data_get_uint32 (uint32_t) obs_data_get_int
@@ -201,28 +220,28 @@ static obs_source_t *create_gdiplus_overlay_text(
 {
 	obs_data_t *settings = obs_data_create();
 	obs_data_t *font = obs_data_create();
-	obs_data_set_string(font, "face", "Georgia");
+	/* GDI substitutes Arial if Segoe UI is unavailable. */
+	obs_data_set_string(font, "face", overlay_style::WINDOWS_FONT_FACE);
 	obs_data_set_int(font, "size",
 			 static_cast<long long>(std::lround(item.font_size)));
-	obs_data_set_int(font, "flags", 0);
-	obs_data_set_string(font, "style", "Regular");
+	obs_data_set_int(font, "flags", modern_font_flags(item.weight));
+	obs_data_set_string(font, "style", modern_font_style(item.weight));
 	obs_data_set_obj(settings, S_FONT, font);
 	obs_data_set_string(settings, S_TEXT, item.text.c_str());
-	obs_data_set_string(settings, S_ALIGN, S_ALIGN_LEFT);
+	obs_data_set_string(settings, S_ALIGN,
+			    item.alignment == OverlayTextAlignment::Center
+				    ? S_ALIGN_CENTER
+				    : S_ALIGN_LEFT);
 	obs_data_set_string(settings, S_VALIGN, S_VALIGN_TOP);
 	obs_data_set_uint32(settings, S_COLOR, 0xFFFFFF);
 	obs_data_set_uint32(settings, S_OPACITY, 100);
 	obs_data_set_bool(settings, S_GRADIENT, false);
 	obs_data_set_bool(settings, S_VERTICAL, false);
-	obs_data_set_bool(settings, S_OUTLINE, true);
+	obs_data_set_bool(settings, S_OUTLINE, false);
+	obs_data_set_bool(settings, S_DROP_SHADOW, false);
 	obs_data_set_uint32(settings, S_OUTLINE_COLOR, 0x000000);
-	obs_data_set_uint32(settings, S_OUTLINE_OPACITY, 72);
-	const long outline_size = std::clamp(
-		std::lround(item.font_size * overlay_style::TEXT_OUTLINE_SCALE),
-		overlay_style::MIN_TEXT_OUTLINE_SIZE,
-		overlay_style::MAX_TEXT_OUTLINE_SIZE);
-	obs_data_set_uint32(settings, S_OUTLINE_SIZE,
-			    static_cast<uint32_t>(outline_size));
+	obs_data_set_uint32(settings, S_OUTLINE_OPACITY, 0);
+	obs_data_set_uint32(settings, S_OUTLINE_SIZE, 0);
 	obs_data_set_bool(settings, S_USE_FILE, false);
 	obs_data_set_bool(settings, S_CHATLOG_MODE, false);
 	obs_data_set_bool(settings, S_EXTENTS, false);

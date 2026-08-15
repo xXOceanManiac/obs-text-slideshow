@@ -31,6 +31,12 @@ enum class OverlayTextAlignment : uint8_t {
 	Center,
 };
 
+enum class OverlayFontWeight : uint8_t {
+	Regular,
+	Medium,
+	Semibold,
+};
+
 struct OverlayCanvas {
 	uint32_t width;
 	uint32_t height;
@@ -66,6 +72,7 @@ struct OverlayTextItem {
 	std::string text;
 	OverlayTextRole role;
 	OverlayTextAlignment alignment;
+	OverlayFontWeight weight;
 	OverlayRect bounds;
 	float font_size;
 };
@@ -90,21 +97,31 @@ constexpr float LOWER_THIRD_FADE_OUTER_TOP = 0.53f;
 constexpr float LOWER_THIRD_FADE_INNER_BOTTOM = 0.57f;
 constexpr float LOWER_THIRD_FADE_OUTER_BOTTOM = 0.65f;
 
-constexpr float HYMN_FONT_SCALE = 62.0f / 1080.0f;
-constexpr float SPEAKER_NAME_FONT_SCALE = 78.0f / 1080.0f;
-constexpr float SPEAKER_DETAIL_FONT_SCALE = 44.0f / 1080.0f;
+constexpr const char *LINUX_FONT_FACE = "Noto Sans";
+constexpr const char *LINUX_FONT_FALLBACK = "DejaVu Sans";
+constexpr const char *WINDOWS_FONT_FACE = "Segoe UI";
+constexpr const char *WINDOWS_FONT_FALLBACK = "Arial";
+constexpr const char *APPLE_FONT_FACE = "Helvetica Neue";
+constexpr const char *APPLE_FONT_FALLBACK = "Helvetica";
+
+constexpr float HYMN_FONT_SCALE = 60.0f / 1080.0f;
+constexpr float HYMN_MIN_FONT_SCALE = 36.0f / 1080.0f;
+constexpr float SPEAKER_NAME_FONT_SCALE = 76.0f / 1080.0f;
+constexpr float SPEAKER_NAME_MIN_FONT_SCALE = 60.0f / 1080.0f;
+constexpr float SPEAKER_DETAIL_FONT_SCALE = 43.0f / 1080.0f;
 constexpr float SPEAKER_DETAIL_MIN_SINGLE_LINE_SCALE = 37.0f / 1080.0f;
-constexpr float QUOTE_TEXT_FONT_SCALE = 48.0f / 1080.0f;
-constexpr float QUOTE_ATTRIBUTION_FONT_SCALE = 32.0f / 1080.0f;
+constexpr float QUOTE_TEXT_FONT_SCALE = 44.0f / 1080.0f;
+constexpr float QUOTE_TEXT_MIN_FONT_SCALE = 35.0f / 1080.0f;
+constexpr float QUOTE_ATTRIBUTION_FONT_SCALE = 30.0f / 1080.0f;
 constexpr float HYMN_FONT_WIDTH_ESTIMATE = 0.50f;
-constexpr float SPEAKER_FONT_WIDTH_ESTIMATE = 0.48f;
-constexpr float QUOTE_FONT_WIDTH_ESTIMATE = 0.35f;
-constexpr float HYMN_LINE_SPACING = 1.13f;
-constexpr float LOWER_THIRD_LINE_SPACING = 1.12f;
-constexpr float MIN_FONT_SIZE = 12.0f;
-constexpr float TEXT_OUTLINE_SCALE = 0.045f;
-constexpr long MIN_TEXT_OUTLINE_SIZE = 2;
-constexpr long MAX_TEXT_OUTLINE_SIZE = 6;
+constexpr float SPEAKER_NAME_FONT_WIDTH_ESTIMATE = 0.48f;
+constexpr float SPEAKER_DETAIL_FONT_WIDTH_ESTIMATE = 0.46f;
+constexpr float QUOTE_FONT_WIDTH_ESTIMATE = 0.41f;
+constexpr float HYMN_LINE_SPACING = 1.14f;
+constexpr float SPEAKER_NAME_LINE_SPACING = 1.14f;
+constexpr float LOWER_THIRD_LINE_SPACING = 1.17f;
+constexpr float SPEAKER_BLOCK_GAP_SCALE = 16.0f / 1080.0f;
+constexpr float QUOTE_ATTRIBUTION_GAP_SCALE = 18.0f / 1080.0f;
 
 constexpr uint8_t BANNER_RED = 0;
 constexpr uint8_t BANNER_GREEN = 81;

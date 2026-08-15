@@ -174,16 +174,17 @@ void placeTextSource(obs_scene_t *scene, obs_source_t *source,
 	if (!scene_item)
 		return;
 
-	const vec2 position = {item.bounds.x, item.bounds.y};
-	const vec2 bounds = {item.bounds.width, item.bounds.height};
-	obs_sceneitem_set_alignment(scene_item, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+	const bool centered = item.alignment == OverlayTextAlignment::Center;
+	const vec2 position = {
+		centered ? item.bounds.x + item.bounds.width * 0.5f
+			 : item.bounds.x,
+		item.bounds.y,
+	};
+	obs_sceneitem_set_alignment(
+		scene_item,
+		(centered ? OBS_ALIGN_CENTER : OBS_ALIGN_LEFT) | OBS_ALIGN_TOP);
 	obs_sceneitem_set_pos(scene_item, &position);
-	obs_sceneitem_set_bounds_type(scene_item, OBS_BOUNDS_MAX_ONLY);
-	obs_sceneitem_set_bounds_alignment(
-		scene_item, item.alignment == OverlayTextAlignment::Center
-				    ? OBS_ALIGN_CENTER
-				    : OBS_ALIGN_LEFT);
-	obs_sceneitem_set_bounds(scene_item, &bounds);
+	obs_sceneitem_set_bounds_type(scene_item, OBS_BOUNDS_NONE);
 }
 
 } // namespace

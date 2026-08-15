@@ -67,13 +67,36 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #define DEFAULT_FACE "Sans Serif"
 #endif
 
+static const char *modern_font_face()
+{
 #ifdef _WIN32
-#define MODERN_SERIF_FACE "Georgia"
+	/* The native resolver substitutes Arial when Segoe UI is unavailable. */
+	return overlay_style::WINDOWS_FONT_FACE;
 #elif __APPLE__
-#define MODERN_SERIF_FACE "Times New Roman"
+	return overlay_style::APPLE_FONT_FACE;
 #else
-#define MODERN_SERIF_FACE "DejaVu Serif"
+	/* fontconfig substitutes DejaVu Sans when Noto Sans is unavailable. */
+	return overlay_style::LINUX_FONT_FACE;
 #endif
+}
+
+static const char *modern_font_style(OverlayFontWeight weight)
+{
+	switch (weight) {
+	case OverlayFontWeight::Medium:
+		return "Medium";
+	case OverlayFontWeight::Semibold:
+		return "Semibold";
+	case OverlayFontWeight::Regular:
+	default:
+		return "Regular";
+	}
+}
+
+static uint32_t modern_font_flags(OverlayFontWeight weight)
+{
+	return weight == OverlayFontWeight::Semibold ? OBS_FONT_BOLD : 0;
+}
 
 static const char *freetype2_getname(void *unused)
 {
@@ -123,14 +146,14 @@ static obs_source_t *create_freetype2_overlay_text(
 {
 	obs_data_t *settings = obs_data_create();
 	obs_data_t *font = obs_data_create();
-	obs_data_set_string(font, S_FACE, MODERN_SERIF_FACE);
+	obs_data_set_string(font, S_FACE, modern_font_face());
 	obs_data_set_int(font, S_SIZE,
 			 static_cast<long long>(std::lround(item.font_size)));
-	obs_data_set_int(font, S_FLAGS, 0);
-	obs_data_set_string(font, S_STYLE, "Regular");
+	obs_data_set_int(font, S_FLAGS, modern_font_flags(item.weight));
+	obs_data_set_string(font, S_STYLE, modern_font_style(item.weight));
 	obs_data_set_obj(settings, S_FONT, font);
-	obs_data_set_bool(settings, S_DROP_SHADOW, true);
-	obs_data_set_bool(settings, S_OUTLINE, true);
+	obs_data_set_bool(settings, S_DROP_SHADOW, false);
+	obs_data_set_bool(settings, S_OUTLINE, false);
 	obs_data_set_bool(settings, S_WORD_WRAP, false);
 	obs_data_set_int(settings, S_COLOR_1, 0xFFFFFFFF);
 	obs_data_set_int(settings, S_COLOR_2, 0xFFFFFFFF);
