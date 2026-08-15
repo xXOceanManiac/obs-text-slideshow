@@ -1,7 +1,6 @@
 #pragma once
 
 #include <obs-data.h>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -51,8 +50,10 @@ struct OverlayLayout {
 	OverlayRect text_safe;
 	OverlayRect primary_text;
 	OverlayRect secondary_text;
-	float transition_top_x;
-	float transition_bottom_x;
+	float fade_inner_top_x;
+	float fade_outer_top_x;
+	float fade_inner_bottom_x;
+	float fade_outer_bottom_x;
 	float side_fade_width;
 };
 
@@ -70,17 +71,6 @@ struct OverlayTextItem {
 };
 
 namespace overlay_style {
-struct LowerThirdFacet {
-	float opacity;
-	float top_left;
-	float top_right;
-	float middle_y;
-	float middle_left;
-	float middle_right;
-	float bottom_left;
-	float bottom_right;
-};
-
 constexpr uint32_t FALLBACK_CANVAS_WIDTH = 1920;
 constexpr uint32_t FALLBACK_CANVAS_HEIGHT = 1080;
 
@@ -92,15 +82,18 @@ constexpr float HYMN_SIDE_FADE_WIDTH = 0.135f;
 constexpr float LOWER_THIRD_HEIGHT = 1.0f / 3.0f;
 constexpr float LOWER_THIRD_TEXT_LEFT = 0.048f;
 constexpr float SPEAKER_TEXT_RIGHT = 0.415f;
-constexpr float QUOTE_TEXT_RIGHT = 0.43f;
+constexpr float QUOTE_TEXT_RIGHT = 0.415f;
 constexpr float LOWER_THIRD_TEXT_TOP_PADDING = 0.08f;
 constexpr float LOWER_THIRD_TEXT_BOTTOM_PADDING = 0.08f;
-constexpr float LOWER_THIRD_TRANSITION_TOP = 0.45f;
-constexpr float LOWER_THIRD_TRANSITION_BOTTOM = 0.65f;
+constexpr float LOWER_THIRD_FADE_INNER_TOP = 0.45f;
+constexpr float LOWER_THIRD_FADE_OUTER_TOP = 0.53f;
+constexpr float LOWER_THIRD_FADE_INNER_BOTTOM = 0.57f;
+constexpr float LOWER_THIRD_FADE_OUTER_BOTTOM = 0.65f;
 
 constexpr float HYMN_FONT_SCALE = 62.0f / 1080.0f;
 constexpr float SPEAKER_NAME_FONT_SCALE = 78.0f / 1080.0f;
 constexpr float SPEAKER_DETAIL_FONT_SCALE = 44.0f / 1080.0f;
+constexpr float SPEAKER_DETAIL_MIN_SINGLE_LINE_SCALE = 37.0f / 1080.0f;
 constexpr float QUOTE_TEXT_FONT_SCALE = 48.0f / 1080.0f;
 constexpr float QUOTE_ATTRIBUTION_FONT_SCALE = 32.0f / 1080.0f;
 constexpr float HYMN_FONT_WIDTH_ESTIMATE = 0.50f;
@@ -113,21 +106,13 @@ constexpr float TEXT_OUTLINE_SCALE = 0.045f;
 constexpr long MIN_TEXT_OUTLINE_SIZE = 2;
 constexpr long MAX_TEXT_OUTLINE_SIZE = 6;
 
-constexpr uint8_t BANNER_RED = 6;
-constexpr uint8_t BANNER_GREEN = 40;
-constexpr uint8_t BANNER_BLUE = 70;
+constexpr uint8_t BANNER_RED = 0;
+constexpr uint8_t BANNER_GREEN = 81;
+constexpr uint8_t BANNER_BLUE = 117;
 constexpr float HYMN_BANNER_OPACITY = 0.86f;
 constexpr float LOWER_THIRD_BANNER_OPACITY = 0.86f;
 constexpr size_t HYMN_FADE_STEPS = 20;
-constexpr std::array<LowerThirdFacet, 3> LOWER_THIRD_FACETS = {{
-	{0.46f, 0.438f, 0.490f, 0.42f, 0.515f, 0.575f, 0.610f,
-	 0.655f},
-	{0.27f, 0.472f, 0.522f, 0.58f, 0.540f, 0.600f, 0.635f,
-	 0.665f},
-	{0.13f, 0.505f, 0.540f, 0.42f, 0.570f, 0.605f, 0.648f,
-	 0.668f},
-}};
-constexpr size_t LOWER_THIRD_FACET_COUNT = LOWER_THIRD_FACETS.size();
+constexpr size_t LOWER_THIRD_FADE_STEPS = 32;
 } // namespace overlay_style
 
 OverlayPreset overlay_preset_from_name(const char *name);
@@ -143,6 +128,12 @@ OverlayLayout overlay_calculate_layout(OverlayPreset preset,
 bool overlay_rect_inside_canvas(const OverlayRect &rect,
 				OverlayCanvas canvas);
 float overlay_hymn_opacity_at(const OverlayLayout &layout, float canvas_x);
+float overlay_lower_third_fade_inner_x(const OverlayLayout &layout,
+				       float normalized_y);
+float overlay_lower_third_fade_outer_x(const OverlayLayout &layout,
+				       float normalized_y);
+float overlay_lower_third_opacity_at(const OverlayLayout &layout,
+				     float canvas_x, float normalized_y);
 
 OverlayContent overlay_interpret_content(OverlayPreset preset,
 					 const std::string &slide_text);

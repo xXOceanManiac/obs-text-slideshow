@@ -86,3 +86,38 @@ require_contains(
   "obs_get_base_effect(OBS_EFFECT_SOLID)"
   "banner rendering does not use the cross-platform libobs graphics effect"
 )
+require_contains(
+  "${renderer}"
+  "gs_effect_get_technique(solid, \"SolidColored\")"
+  "the beveled fade does not use continuous per-vertex alpha"
+)
+require_absent(
+  "${renderer}"
+  "LOWER_THIRD_FACETS"
+  "the removed lower-third facet renderer returned"
+)
+require_contains(
+  "${freetype}"
+  "obs_data_set_bool(settings, S_WORD_WRAP, false);"
+  "FreeType modern children are allowed to wrap shared-model lines"
+)
+require_contains(
+  "${freetype}"
+  "obs_data_set_int(settings, S_CUSTOM_WIDTH, 0);"
+  "FreeType modern children receive a native wrapping extent"
+)
+require_contains(
+  "${gdiplus}"
+  "obs_data_set_bool(settings, S_EXTENTS_WRAP, false);"
+  "GDI+ modern children are allowed to wrap shared-model lines"
+)
+require_contains(
+  "${gdiplus}"
+  "obs_data_set_int(settings, S_EXTENTS_CX, 0);"
+  "GDI+ modern children receive a horizontal native extent"
+)
+require_contains(
+  "${gdiplus}"
+  "obs_data_set_int(settings, S_EXTENTS_CY, 0);"
+  "GDI+ modern children receive a vertical native extent"
+)

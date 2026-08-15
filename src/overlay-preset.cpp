@@ -83,8 +83,18 @@ size_t estimatedCharacters(const OverlayRect &rect, float font_size,
 	return static_cast<size_t>(clampf(estimate, 8.0f, 160.0f));
 }
 
+size_t utf8CodepointCount(const std::string &value)
+{
+	size_t count = 0;
+	for (const unsigned char ch : value) {
+		if ((ch & 0xC0U) != 0x80U)
+			++count;
+	}
+	return count;
+}
+
 void wrapParagraph(const std::string &paragraph, size_t maximum_characters,
-		   std::vector<std::string> &lines)
+		   bool balance_lines, std::vector<std::string> &lines)
 {
 	const std::string value = trim(paragraph);
 	if (value.empty()) {
@@ -92,7 +102,7 @@ void wrapParagraph(const std::string &paragraph, size_t maximum_characters,
 		return;
 	}
 
-	std::string current;
+	std::vector<std::string> words;
 	size_t position = 0;
 	while (position < value.size()) {
 		const size_t word_start = value.find_first_not_of(" \t", position);
@@ -104,32 +114,90 @@ void wrapParagraph(const std::string &paragraph, size_t maximum_characters,
 					    ? std::string::npos
 					    : word_end - word_start);
 
-		if (!current.empty() &&
-		    current.size() + 1 + word.size() > maximum_characters) {
-			lines.push_back(current);
-			current.clear();
-		}
-		if (!current.empty())
-			current.push_back(' ');
-		current += word;
+		words.push_back(word);
 
 		if (word_end == std::string::npos)
 			break;
 		position = word_end + 1;
 	}
 
-	if (!current.empty())
-		lines.push_back(current);
+	if (words.empty())
+		return;
+	if (!balance_lines) {
+		std::string current;
+		for (const std::string &word : words) {
+			const size_t candidate_length = utf8CodepointCount(current) +
+				(current.empty() ? 0 : 1) + utf8CodepointCount(word);
+			if (!current.empty() &&
+			    candidate_length > maximum_characters) {
+				lines.push_back(current);
+				current.clear();
+			}
+			if (!current.empty())
+				current.push_back(' ');
+			current += word;
+		}
+		if (!current.empty())
+			lines.push_back(current);
+		return;
+	}
+
+	size_t total_characters = words.size() - 1;
+	for (const std::string &word : words)
+		total_characters += utf8CodepointCount(word);
+	const size_t line_count = std::min(
+		words.size(), std::max<size_t>(
+			1, (total_characters + maximum_characters - 1) /
+				   maximum_characters));
+
+	size_t word_index = 0;
+	for (size_t line_index = 0; line_index < line_count; ++line_index) {
+		const size_t lines_remaining = line_count - line_index;
+		size_t characters_remaining = words.size() - word_index - 1;
+		for (size_t index = word_index; index < words.size(); ++index)
+			characters_remaining += utf8CodepointCount(words[index]);
+		const size_t target = (characters_remaining + lines_remaining - 1) /
+				      lines_remaining;
+
+		std::string current;
+		while (word_index < words.size()) {
+			const std::string &word = words[word_index];
+			const size_t current_length = utf8CodepointCount(current);
+			const size_t candidate_length = current_length +
+				(current.empty() ? 0 : 1) + utf8CodepointCount(word);
+			const size_t words_after = words.size() - word_index - 1;
+			if (!current.empty() && lines_remaining > 1 &&
+			    words_after >= lines_remaining - 1) {
+				const size_t current_distance = current_length > target
+					? current_length - target
+					: target - current_length;
+				const size_t candidate_distance =
+					candidate_length > target
+						? candidate_length - target
+						: target - candidate_length;
+				if (candidate_length > maximum_characters ||
+				    candidate_distance > current_distance)
+					break;
+			}
+			if (!current.empty())
+				current.push_back(' ');
+			current += word;
+			++word_index;
+		}
+		if (!current.empty())
+			lines.push_back(current);
+	}
 }
 
 std::vector<std::string> wrapText(const std::string &text,
-				  size_t maximum_characters)
+				  size_t maximum_characters,
+				  bool balance_lines)
 {
 	std::vector<std::string> result;
 	if (text.empty())
 		return result;
 	for (const std::string &line : splitLines(text))
-		wrapParagraph(line, maximum_characters, result);
+		wrapParagraph(line, maximum_characters, balance_lines, result);
 	return result;
 }
 
@@ -137,11 +205,13 @@ void appendFlowItems(std::vector<OverlayTextItem> &items,
 		     const std::string &text, OverlayTextRole role,
 		     OverlayTextAlignment alignment, const OverlayRect &bounds,
 		     float base_font_size, size_t minimum_slots,
-		     float width_estimate, float line_spacing)
+		     float width_estimate, float line_spacing,
+		     bool balance_lines = false)
 {
 	const std::vector<std::string> lines = wrapText(
 		text, estimatedCharacters(bounds, base_font_size,
-					  width_estimate));
+					  width_estimate),
+		balance_lines);
 	if (lines.empty())
 		return;
 
@@ -169,6 +239,39 @@ void appendFlowItems(std::vector<OverlayTextItem> &items,
 		items.push_back(
 			{lines[index], role, alignment, line_bounds, font_size});
 	}
+}
+
+void appendSpeakerDetailItems(std::vector<OverlayTextItem> &items,
+			      const std::string &text,
+			      const OverlayRect &bounds,
+			      float target_font_size, float minimum_font_size)
+{
+	const std::vector<std::string> semantic_lines = splitLines(text);
+	if (semantic_lines.size() == 1 && !trim(text).empty()) {
+		const float estimated_width = static_cast<float>(
+			utf8CodepointCount(trim(text))) * target_font_size *
+			overlay_style::SPEAKER_FONT_WIDTH_ESTIMATE;
+		const float fitted_font = estimated_width > 0.0f
+			? target_font_size * bounds.width / estimated_width
+			: target_font_size;
+		if (fitted_font >= minimum_font_size) {
+			const float font_size = std::min(target_font_size, fitted_font);
+			const float line_height = font_size *
+				overlay_style::LOWER_THIRD_LINE_SPACING;
+			items.push_back({trim(text), OverlayTextRole::Secondary,
+					 OverlayTextAlignment::Left,
+					 {bounds.x,
+					  bounds.y + (bounds.height - line_height) * 0.5f,
+					  bounds.width, line_height},
+					 font_size});
+			return;
+		}
+	}
+
+	appendFlowItems(items, text, OverlayTextRole::Secondary,
+			OverlayTextAlignment::Left, bounds, target_font_size, 1,
+			overlay_style::SPEAKER_FONT_WIDTH_ESTIMATE,
+			overlay_style::LOWER_THIRD_LINE_SPACING);
 }
 
 } // namespace
@@ -244,7 +347,7 @@ OverlayLayout overlay_calculate_layout(OverlayPreset preset,
 	const float width = static_cast<float>(canvas.width);
 	const float height = static_cast<float>(canvas.height);
 	OverlayLayout layout = {preset, canvas, {}, {}, {}, {}, width, width,
-				0.0f};
+				width, width, 0.0f};
 
 	if (preset == OverlayPreset::Legacy)
 		return layout;
@@ -273,10 +376,14 @@ OverlayLayout overlay_calculate_layout(OverlayPreset preset,
 	layout.banner =
 		makeRect(0.0f, height - banner_height, width, banner_height,
 			 canvas);
-	layout.transition_top_x =
-		width * overlay_style::LOWER_THIRD_TRANSITION_TOP;
-	layout.transition_bottom_x =
-		width * overlay_style::LOWER_THIRD_TRANSITION_BOTTOM;
+	layout.fade_inner_top_x =
+		width * overlay_style::LOWER_THIRD_FADE_INNER_TOP;
+	layout.fade_outer_top_x =
+		width * overlay_style::LOWER_THIRD_FADE_OUTER_TOP;
+	layout.fade_inner_bottom_x =
+		width * overlay_style::LOWER_THIRD_FADE_INNER_BOTTOM;
+	layout.fade_outer_bottom_x =
+		width * overlay_style::LOWER_THIRD_FADE_OUTER_BOTTOM;
 	const float safe_left =
 		width * overlay_style::LOWER_THIRD_TEXT_LEFT;
 	const float safe_right = width *
@@ -345,6 +452,43 @@ float overlay_hymn_opacity_at(const OverlayLayout &layout, float canvas_x)
 	return overlay_style::HYMN_BANNER_OPACITY * smooth_progress;
 }
 
+float overlay_lower_third_fade_inner_x(const OverlayLayout &layout,
+				       float normalized_y)
+{
+	const float progress = clampf(normalized_y, 0.0f, 1.0f);
+	return layout.fade_inner_top_x +
+	       (layout.fade_inner_bottom_x - layout.fade_inner_top_x) * progress;
+}
+
+float overlay_lower_third_fade_outer_x(const OverlayLayout &layout,
+				       float normalized_y)
+{
+	const float progress = clampf(normalized_y, 0.0f, 1.0f);
+	return layout.fade_outer_top_x +
+	       (layout.fade_outer_bottom_x - layout.fade_outer_top_x) * progress;
+}
+
+float overlay_lower_third_opacity_at(const OverlayLayout &layout,
+				     float canvas_x, float normalized_y)
+{
+	if (layout.preset != OverlayPreset::Speaker &&
+	    layout.preset != OverlayPreset::Quote)
+		return 0.0f;
+	const float inner =
+		overlay_lower_third_fade_inner_x(layout, normalized_y);
+	const float outer =
+		overlay_lower_third_fade_outer_x(layout, normalized_y);
+	if (canvas_x <= inner)
+		return overlay_style::LOWER_THIRD_BANNER_OPACITY;
+	if (canvas_x >= outer || outer <= inner)
+		return 0.0f;
+	const float progress = (canvas_x - inner) / (outer - inner);
+	const float smooth_progress =
+		progress * progress * (3.0f - 2.0f * progress);
+	return overlay_style::LOWER_THIRD_BANNER_OPACITY *
+	       (1.0f - smooth_progress);
+}
+
 OverlayContent overlay_interpret_content(OverlayPreset preset,
 					 const std::string &slide_text)
 {
@@ -407,14 +551,11 @@ overlay_build_text_items(OverlayPreset preset, const OverlayContent &content,
 					overlay_style::SPEAKER_NAME_FONT_SCALE,
 				1, overlay_style::SPEAKER_FONT_WIDTH_ESTIMATE,
 				overlay_style::LOWER_THIRD_LINE_SPACING);
-		appendFlowItems(items, content.secondary,
-				OverlayTextRole::Secondary,
-				OverlayTextAlignment::Left,
-				layout.secondary_text,
-				canvas_height *
-					overlay_style::SPEAKER_DETAIL_FONT_SCALE,
-				1, overlay_style::SPEAKER_FONT_WIDTH_ESTIMATE,
-				overlay_style::LOWER_THIRD_LINE_SPACING);
+		appendSpeakerDetailItems(
+			items, content.secondary, layout.secondary_text,
+			canvas_height * overlay_style::SPEAKER_DETAIL_FONT_SCALE,
+			canvas_height *
+				overlay_style::SPEAKER_DETAIL_MIN_SINGLE_LINE_SCALE);
 	} else if (preset == OverlayPreset::Quote) {
 		OverlayRect primary = layout.primary_text;
 		if (content.secondary.empty())
@@ -424,7 +565,7 @@ overlay_build_text_items(OverlayPreset preset, const OverlayContent &content,
 				canvas_height *
 					overlay_style::QUOTE_TEXT_FONT_SCALE,
 				1, overlay_style::QUOTE_FONT_WIDTH_ESTIMATE,
-				overlay_style::LOWER_THIRD_LINE_SPACING);
+				overlay_style::LOWER_THIRD_LINE_SPACING, true);
 		appendFlowItems(items, content.secondary,
 				OverlayTextRole::Secondary,
 				OverlayTextAlignment::Left,

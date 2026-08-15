@@ -369,14 +369,20 @@ void testOverlayLayouts()
 					      overlay_style::HYMN_BANNER_OPACITY),
 				      "hymn banner retains stable central opacity");
 			} else {
-				check(nearlyEqual(layout.transition_top_x,
+				check(nearlyEqual(layout.fade_inner_top_x,
 						  canvas.width * 0.45f),
-				      "lower-third transition begins at 45 percent");
-				check(nearlyEqual(layout.transition_bottom_x,
+				      "top stable region ends at 45 percent");
+				check(nearlyEqual(layout.fade_outer_top_x,
+						  canvas.width * 0.53f),
+				      "top fade ends at 53 percent");
+				check(nearlyEqual(layout.fade_inner_bottom_x,
+						  canvas.width * 0.57f),
+				      "bottom stable region ends at 57 percent");
+				check(nearlyEqual(layout.fade_outer_bottom_x,
 						  canvas.width * 0.65f),
-				      "lower-third transition ends at 65 percent");
+				      "bottom fade ends at 65 percent");
 				check(layout.text_safe.x + layout.text_safe.width <=
-					      layout.transition_top_x,
+					      layout.fade_inner_top_x,
 				      "text-safe region ends before the transition");
 				check(nearlyEqual(
 					      layout.text_safe.x,
@@ -399,7 +405,7 @@ void testOverlayLayouts()
 				      "every text item remains inside the canvas");
 				if (preset != OverlayPreset::HymnLyrics) {
 					check(item.bounds.x + item.bounds.width <=
-						      layout.transition_top_x,
+						      layout.fade_inner_top_x,
 					      "text item does not enter the transition");
 				}
 				check(rectInsideRect(item.bounds,
@@ -462,20 +468,52 @@ void testOverlayTypographyScales()
 		      "quote-attribution typography follows the canvas scale");
 	}
 
-	check(overlay_style::BANNER_RED == 6 &&
-		      overlay_style::BANNER_GREEN == 40 &&
-		      overlay_style::BANNER_BLUE == 70,
-	      "modern banners use the shared #062846 navy palette");
+	check(overlay_style::BANNER_RED == 0 &&
+		      overlay_style::BANNER_GREEN == 81 &&
+		      overlay_style::BANNER_BLUE == 117,
+	      "modern banners use the exact shared #005175 palette");
 	check(overlay_style::HYMN_BANNER_OPACITY >= 0.84f &&
 		      overlay_style::HYMN_BANNER_OPACITY <= 0.88f &&
 		      overlay_style::LOWER_THIRD_BANNER_OPACITY >= 0.84f &&
 		      overlay_style::LOWER_THIRD_BANNER_OPACITY <= 0.88f,
 	      "stable modern banner opacity remains in the SDR target range");
-	for (size_t index = 1;
-	     index < overlay_style::LOWER_THIRD_FACETS.size(); ++index) {
-		check(overlay_style::LOWER_THIRD_FACETS[index - 1].opacity >
-			      overlay_style::LOWER_THIRD_FACETS[index].opacity,
-		      "lower-third facet alpha decreases toward transparency");
+}
+
+void testLowerThirdFade()
+{
+	const OverlayLayout layout = overlay_calculate_layout(
+		OverlayPreset::Speaker, {1920, 1080});
+	for (float y : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+		const float inner = overlay_lower_third_fade_inner_x(layout, y);
+		const float outer = overlay_lower_third_fade_outer_x(layout, y);
+		check(inner < outer, "beveled fade has a positive width");
+		check(layout.text_safe.x + layout.text_safe.width <= inner,
+		      "text-safe boundary remains before the beveled fade");
+		check(nearlyEqual(overlay_lower_third_opacity_at(
+					 layout, inner, y),
+			      overlay_style::LOWER_THIRD_BANNER_OPACITY),
+		      "beveled fade is continuous with stable banner opacity");
+		check(nearlyEqual(
+			      overlay_lower_third_opacity_at(layout, outer, y),
+			      0.0f),
+		      "beveled fade reaches full transparency at its outer edge");
+		check(nearlyEqual(overlay_lower_third_opacity_at(
+					 layout, outer + 100.0f, y),
+			      0.0f),
+		      "pixels beyond the beveled fade remain transparent");
+
+		float previous = overlay_style::LOWER_THIRD_BANNER_OPACITY;
+		for (size_t step = 1; step <= 100; ++step) {
+			const float x = inner + (outer - inner) *
+				static_cast<float>(step) / 100.0f;
+			const float opacity =
+				overlay_lower_third_opacity_at(layout, x, y);
+			check(opacity <= previous + 0.0001f,
+			      "beveled fade alpha decreases monotonically");
+			check(previous - opacity < 0.02f,
+			      "beveled fade alpha changes continuously");
+			previous = opacity;
+		}
 	}
 }
 
@@ -504,8 +542,46 @@ void testRuntimeQuoteWrapping()
 	check(nearlyEqual(firstFontForRole(items, OverlayTextRole::Secondary),
 			  32.0f),
 	      "runtime attribution renders at the 1080p 32px target");
-	check(nearlyEqual(layout.text_safe.width / 1920.0f, 0.382f),
-	      "quote uses 38.2 percent of canvas width for text");
+	check(nearlyEqual(layout.text_safe.width / 1920.0f, 0.367f),
+	      "quote safe width ends at the 41.5 percent fade boundary");
+	const std::vector<std::string> expected_lines = {
+		"\xE2\x80\x9C"
+		"Faith is not to have a",
+		"perfect knowledge of things;",
+		"therefore if ye have faith ye hope for",
+		"things which are not seen, which are true.",
+	};
+	size_t quote_index = 0;
+	for (const OverlayTextItem &item : items) {
+		if (item.role == OverlayTextRole::Primary) {
+			check(quote_index < expected_lines.size() &&
+				      item.text == expected_lines[quote_index],
+			      "runtime quote uses balanced shared-model lines");
+			++quote_index;
+		}
+	}
+}
+
+void testSpeakerDetailFitting()
+{
+	const OverlayLayout layout = overlay_calculate_layout(
+		OverlayPreset::Speaker, {1920, 1080});
+	auto items = overlay_build_text_items(
+		OverlayPreset::Speaker,
+		{"Elder Example", "Of the Quorum of the Twelve Apostles"}, layout);
+	check(countTextRole(items, OverlayTextRole::Secondary) == 1,
+	      "the runtime speaker subtitle remains one visual line");
+	const float fitted = firstFontForRole(items, OverlayTextRole::Secondary);
+	check(fitted >= 37.0f && fitted <= 44.0f,
+	      "a fitting speaker subtitle shrinks only within the 37-44px range");
+
+	items = overlay_build_text_items(
+		OverlayPreset::Speaker,
+		{"Elder Example",
+		 "A deliberately much longer calling or talk title that cannot fit safely on one visual line"},
+		layout);
+	check(countTextRole(items, OverlayTextRole::Secondary) > 1,
+	      "a genuinely long speaker subtitle still wraps safely");
 }
 
 void testOverlayFallbackAndEmptySlides()
@@ -555,7 +631,9 @@ int main()
 	testOverlayContentInterpretation();
 	testOverlayLayouts();
 	testOverlayTypographyScales();
+	testLowerThirdFade();
 	testRuntimeQuoteWrapping();
+	testSpeakerDetailFitting();
 	testOverlayFallbackAndEmptySlides();
 
 	if (failures != 0) {

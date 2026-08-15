@@ -24,6 +24,13 @@ uint32_t bannerColor(float opacity)
 	       (alpha << 24);
 }
 
+uint32_t vertexOpacityColor(float opacity)
+{
+	const uint32_t alpha = static_cast<uint32_t>(
+		std::round(std::clamp(opacity, 0.0f, 1.0f) * 255.0f));
+	return 0x00FFFFFFU | (alpha << 24);
+}
+
 void drawPolygon(const OverlayPoint *points, size_t count, float opacity)
 {
 	if (!points || count < 3 || opacity <= 0.0f)
@@ -107,26 +114,57 @@ void renderLowerThirdBanner(const OverlayLayout &layout)
 	const float bottom = layout.banner.y + layout.banner.height;
 	const OverlayPoint body[] = {
 		{left, top},
-		{layout.transition_top_x, top},
-		{layout.transition_bottom_x, bottom},
+		{layout.fade_inner_top_x, top},
+		{layout.fade_inner_bottom_x, bottom},
 		{left, bottom},
 	};
 	drawPolygon(body, 4, overlay_style::LOWER_THIRD_BANNER_OPACITY);
 
-	const float width = layout.banner.width;
-	for (const auto &facet : overlay_style::LOWER_THIRD_FACETS) {
-		const float middle =
-			top + layout.banner.height * facet.middle_y;
-		const OverlayPoint points[] = {
-			{left + width * facet.top_left, top},
-			{left + width * facet.top_right, top},
-			{left + width * facet.middle_right, middle},
-			{left + width * facet.bottom_right, bottom},
-			{left + width * facet.bottom_left, bottom},
-			{left + width * facet.middle_left, middle},
-		};
-		drawPolygon(points, 6, facet.opacity);
+	gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+	if (!solid)
+		return;
+	gs_eparam_t *color_parameter =
+		gs_effect_get_param_by_name(solid, "color");
+	gs_technique_t *technique =
+		gs_effect_get_technique(solid, "SolidColored");
+	if (!color_parameter || !technique)
+		return;
+
+	vec4 color;
+	vec4_from_rgba_srgb(&color, bannerColor(1.0f));
+	gs_effect_set_vec4(color_parameter, &color);
+
+	const bool previous_srgb = gs_framebuffer_srgb_enabled();
+	gs_enable_framebuffer_srgb(true);
+	gs_technique_begin(technique);
+	gs_technique_begin_pass(technique, 0);
+	gs_render_start(false);
+	for (size_t step = 0; step <= overlay_style::LOWER_THIRD_FADE_STEPS;
+	     ++step) {
+		const float progress = static_cast<float>(step) /
+			static_cast<float>(overlay_style::LOWER_THIRD_FADE_STEPS);
+		const float smooth_progress =
+			progress * progress * (3.0f - 2.0f * progress);
+		const float opacity =
+			overlay_style::LOWER_THIRD_BANNER_OPACITY *
+			(1.0f - smooth_progress);
+		const float top_x = layout.fade_inner_top_x +
+			(layout.fade_outer_top_x - layout.fade_inner_top_x) *
+				progress;
+		const float bottom_x = layout.fade_inner_bottom_x +
+			(layout.fade_outer_bottom_x -
+			 layout.fade_inner_bottom_x) *
+				progress;
+		const uint32_t vertex_color = vertexOpacityColor(opacity);
+		gs_color(vertex_color);
+		gs_vertex2f(top_x, top);
+		gs_color(vertex_color);
+		gs_vertex2f(bottom_x, bottom);
 	}
+	gs_render_stop(GS_TRISTRIP);
+	gs_technique_end_pass(technique);
+	gs_technique_end(technique);
+	gs_enable_framebuffer_srgb(previous_srgb);
 }
 
 void placeTextSource(obs_scene_t *scene, obs_source_t *source,

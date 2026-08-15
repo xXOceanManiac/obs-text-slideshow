@@ -226,6 +226,9 @@ static obs_source_t *create_gdiplus_overlay_text(
 	obs_data_set_bool(settings, S_USE_FILE, false);
 	obs_data_set_bool(settings, S_CHATLOG_MODE, false);
 	obs_data_set_bool(settings, S_EXTENTS, false);
+	obs_data_set_bool(settings, S_EXTENTS_WRAP, false);
+	obs_data_set_int(settings, S_EXTENTS_CX, 0);
+	obs_data_set_int(settings, S_EXTENTS_CY, 0);
 	obs_data_set_int(settings, S_TRANSFORM, S_TRANSFORM_NONE);
 	obs_data_set_bool(settings, S_ANTIALIASING,
 			  obs_data_get_bool(text_ss_settings, S_ANTIALIASING));
