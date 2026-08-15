@@ -162,8 +162,25 @@ require_contains(
 )
 require_contains(
   "${gdiplus}"
-  "obs_data_set_string(font, \"face\", overlay_style::WINDOWS_FONT_FACE);"
+  "obs_data_set_string(font, \"face\", modern_font_face());"
   "GDI+ modern children do not request Segoe UI"
+)
+foreach(platform IN ITEMS freetype gdiplus)
+  require_contains(
+    "${${platform}}"
+    "QFontDatabase::hasFamily"
+    "${platform} does not test native font-family availability"
+  )
+endforeach()
+require_contains(
+  "${freetype}"
+  "overlay_style::LINUX_FONT_FALLBACK"
+  "FreeType does not explicitly select the Linux fallback"
+)
+require_contains(
+  "${gdiplus}"
+  "overlay_style::WINDOWS_FONT_FALLBACK"
+  "GDI+ does not explicitly select the Windows fallback"
 )
 foreach(platform IN ITEMS freetype gdiplus)
   require_contains(

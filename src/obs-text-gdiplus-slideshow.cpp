@@ -18,6 +18,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
+#include <QFontDatabase>
+#include <QString>
 #include <algorithm>
 #include <cmath>
 #include "obs-text-slideshow.h"
@@ -137,6 +139,14 @@ static uint32_t modern_font_flags(OverlayFontWeight weight)
 	return weight == OverlayFontWeight::Semibold ? OBS_FONT_BOLD : 0;
 }
 
+static const char *modern_font_face()
+{
+	const char *primary = overlay_style::WINDOWS_FONT_FACE;
+	return QFontDatabase::hasFamily(QString::fromUtf8(primary))
+		? primary
+		: overlay_style::WINDOWS_FONT_FALLBACK;
+}
+
 #define obs_data_get_uint32 (uint32_t) obs_data_get_int
 #define obs_data_set_uint32 obs_data_set_int
 
@@ -220,8 +230,7 @@ static obs_source_t *create_gdiplus_overlay_text(
 {
 	obs_data_t *settings = obs_data_create();
 	obs_data_t *font = obs_data_create();
-	/* GDI substitutes Arial if Segoe UI is unavailable. */
-	obs_data_set_string(font, "face", overlay_style::WINDOWS_FONT_FACE);
+	obs_data_set_string(font, "face", modern_font_face());
 	obs_data_set_int(font, "size",
 			 static_cast<long long>(std::lround(item.font_size)));
 	obs_data_set_int(font, "flags", modern_font_flags(item.weight));

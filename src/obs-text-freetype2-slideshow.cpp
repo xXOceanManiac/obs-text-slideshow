@@ -18,6 +18,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
+#include <QFontDatabase>
+#include <QString>
 #include <cmath>
 #include "obs-text-slideshow.h"
 #include "overlay-render.h"
@@ -70,14 +72,17 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 static const char *modern_font_face()
 {
 #ifdef _WIN32
-	/* The native resolver substitutes Arial when Segoe UI is unavailable. */
-	return overlay_style::WINDOWS_FONT_FACE;
+	const char *primary = overlay_style::WINDOWS_FONT_FACE;
+	const char *fallback = overlay_style::WINDOWS_FONT_FALLBACK;
 #elif __APPLE__
-	return overlay_style::APPLE_FONT_FACE;
+	const char *primary = overlay_style::APPLE_FONT_FACE;
+	const char *fallback = overlay_style::APPLE_FONT_FALLBACK;
 #else
-	/* fontconfig substitutes DejaVu Sans when Noto Sans is unavailable. */
-	return overlay_style::LINUX_FONT_FACE;
+	const char *primary = overlay_style::LINUX_FONT_FACE;
+	const char *fallback = overlay_style::LINUX_FONT_FALLBACK;
 #endif
+	return QFontDatabase::hasFamily(QString::fromUtf8(primary)) ? primary
+								 : fallback;
 }
 
 static const char *modern_font_style(OverlayFontWeight weight)
