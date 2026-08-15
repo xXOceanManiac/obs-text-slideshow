@@ -40,3 +40,11 @@ add_test(
     -DPROJECT_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/..
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check-overlay-localization.cmake"
 )
+
+add_test(
+  NAME obs-text-slideshow-overlay-contract
+  COMMAND
+    "${CMAKE_COMMAND}"
+    -DPROJECT_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/..
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check-overlay-integration.cmake"
+)
