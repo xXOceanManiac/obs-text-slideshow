@@ -38,11 +38,6 @@ extern void unload_text_gdiplus_slideshow();
 
 bool obs_module_load(void)
 {
-	load_text_freetype2_slideshow();
-#ifdef _WIN32
-	load_text_gdiplus_slideshow();
-#endif
-
 	const auto main_window =
 		static_cast<QMainWindow *>(obs_frontend_get_main_window());
 	obs_frontend_push_ui_translation(obs_module_get_string);
@@ -53,14 +48,15 @@ bool obs_module_load(void)
 
 	if (!dock_added) {
 		delete dock;
-#ifdef _WIN32
-		unload_text_gdiplus_slideshow();
-#endif
 		blog(LOG_ERROR, "failed to register dock");
 		return false;
 	}
 
 	text_slideshow_dock = dock;
+	load_text_freetype2_slideshow();
+#ifdef _WIN32
+	load_text_gdiplus_slideshow();
+#endif
 
 	blog(LOG_INFO, "plugin loaded successfully (version %s)",
 	     PLUGIN_VERSION);
