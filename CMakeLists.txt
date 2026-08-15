@@ -44,6 +44,8 @@ target_sources(
     src/obs-text-slideshow-dock.ui
     src/overlay-preset.cpp
     src/overlay-preset.h
+    src/overlay-render.cpp
+    src/overlay-render.h
     src/plugin-main.cpp
     src/slideshow-state.cpp
     src/slideshow-state.h

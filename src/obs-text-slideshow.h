@@ -27,6 +27,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <unordered_set>
 #include <vector>
 
+#include "overlay-preset.h"
+
 using std::string;
 using std::unordered_set;
 using std::vector;
@@ -76,6 +78,11 @@ using std::vector;
 #define T_MODE T_SS_("SlideMode")
 #define T_MODE_AUTO T_SS_("SlideMode.Auto")
 #define T_MODE_MANUAL T_SS_("SlideMode.Manual")
+#define T_OVERLAY_PRESET T_SS_("OverlayPreset")
+#define T_OVERLAY_PRESET_LEGACY T_SS_("OverlayPreset.Legacy")
+#define T_OVERLAY_PRESET_HYMN_LYRICS T_SS_("OverlayPreset.HymnLyrics")
+#define T_OVERLAY_PRESET_SPEAKER T_SS_("OverlayPreset.Speaker")
+#define T_OVERLAY_PRESET_QUOTE T_SS_("OverlayPreset.Quote")
 
 #define T_USE_SINGLE_FILE T_SS_("ReadFromSingleFile")
 #define T_USE_CUSTOM_DELIM T_SS_("UseCustomDelim")
@@ -102,6 +109,9 @@ struct text_data {
 	char *file_path;
 	char *text;
 	obs_source_t *source;
+	OverlayPreset overlay_preset;
+	uint32_t canvas_width;
+	uint32_t canvas_height;
 };
 
 enum behavior {
@@ -136,6 +146,8 @@ struct text_slideshow {
 	unordered_set<obs_source_t *> sources_out_of_date;
 	uint32_t cx;
 	uint32_t cy;
+	OverlayPreset overlay_preset;
+	OverlayLayout overlay_layout;
 
 	bool dock_can_get_texts;
 	pthread_cond_t dock_get_texts;

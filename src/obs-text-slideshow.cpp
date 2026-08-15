@@ -21,6 +21,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <algorithm>
 #include <new>
 #include "files.h"
+#include "overlay-render.h"
 #include "slideshow-state.h"
 
 using std::vector;
@@ -92,7 +93,8 @@ void previous_slide_hotkey(void *data, obs_hotkey_id id, obs_hotkey_t *hotkey,
 }
 
 static obs_source_t *get_source(struct darray *array, const char *file_path,
-				const char *text)
+				const char *text, OverlayPreset overlay_preset,
+				OverlayCanvas canvas)
 {
 	DARRAY(struct text_data) text_srcs;
 	obs_source_t *source = NULL;
@@ -102,13 +104,18 @@ static obs_source_t *get_source(struct darray *array, const char *file_path,
 	for (size_t i = 0; i < text_srcs.num; i++) {
 		const char *curr_file_path = text_srcs.array[i].file_path;
 		const char *curr_text = text_srcs.array[i].text;
+		const bool same_presentation =
+			text_srcs.array[i].overlay_preset == overlay_preset &&
+			text_srcs.array[i].canvas_width == canvas.width &&
+			text_srcs.array[i].canvas_height == canvas.height;
 
-		if (file_path && curr_file_path &&
+		if (same_presentation && file_path && curr_file_path &&
 		    strcmp(file_path, curr_file_path) == 0) {
 			source = text_srcs.array[i].source;
 			obs_source_get_ref(source);
 			break;
-		} else if (text && curr_text && strcmp(text, curr_text) == 0) {
+		} else if (same_presentation && text && curr_text &&
+			   strcmp(text, curr_text) == 0) {
 			source = text_srcs.array[i].source;
 			obs_source_get_ref(source);
 			break;
@@ -121,7 +128,8 @@ static obs_source_t *get_source(struct darray *array, const char *file_path,
 static void add_text_src(struct text_slideshow *text_ss, struct darray *array,
 			 const char *file_path, const char *text, uint32_t *cx,
 			 uint32_t *cy, obs_data_t *settings,
-			 text_source_create text_creator)
+			 text_source_create text_creator,
+			 OverlayPreset overlay_preset, OverlayCanvas canvas)
 {
 	DARRAY(struct text_data) new_text_data;
 	struct text_data data;
@@ -130,11 +138,13 @@ static void add_text_src(struct text_slideshow *text_ss, struct darray *array,
 	new_text_data.da = *array;
 
 	pthread_mutex_lock(&text_ss->mutex);
-	new_source = get_source(&text_ss->text_srcs.da, file_path, text);
+	new_source = get_source(&text_ss->text_srcs.da, file_path, text,
+				overlay_preset, canvas);
 	pthread_mutex_unlock(&text_ss->mutex);
 
 	if (!new_source)
-		new_source = get_source(&new_text_data.da, file_path, text);
+		new_source = get_source(&new_text_data.da, file_path, text,
+					overlay_preset, canvas);
 	if (!new_source)
 		new_source = (*text_creator)(file_path, text, settings);
 
@@ -152,6 +162,9 @@ static void add_text_src(struct text_slideshow *text_ss, struct darray *array,
 			data.text = bstrdup(text);
 		}
 		data.source = new_source;
+		data.overlay_preset = overlay_preset;
+		data.canvas_width = canvas.width;
+		data.canvas_height = canvas.height;
 		da_push_back(new_text_data, &data);
 
 		if (text == NULL ||
@@ -418,6 +431,9 @@ void text_ss_update(void *data, obs_data_t *settings,
 	size_t file_count;
 	const char *behavior;
 	const char *mode;
+	OverlayPreset overlay_preset;
+	OverlayCanvas overlay_canvas;
+	OverlayLayout overlay_layout;
 
 	pthread_mutex_lock(&text_ss->mutex);
 	text_ss->dock_can_get_texts = false;
@@ -430,6 +446,15 @@ void text_ss_update(void *data, obs_data_t *settings,
 	/* get settings data */
 
 	da_init(new_text_srcs);
+	overlay_preset = overlay_preset_from_settings(settings);
+	overlay_canvas = overlay_preset_is_modern(overlay_preset)
+			 ? overlay_current_canvas()
+			 : OverlayCanvas{0, 0};
+	overlay_layout = overlay_calculate_layout(
+		overlay_preset,
+		overlay_preset_is_modern(overlay_preset)
+			? overlay_canvas
+			: overlay_resolve_canvas(0, 0));
 
 	behavior = obs_data_get_string(settings, S_BEHAVIOR);
 
@@ -484,7 +509,8 @@ void text_ss_update(void *data, obs_data_t *settings,
 				obs_data_get_string(item, "value");
 			add_text_src(text_ss, &new_text_srcs.da, NULL,
 				     curr_text, &cx, &cy, settings,
-				     text_creator);
+				     text_creator, overlay_preset,
+				     overlay_canvas);
 			obs_data_release(item);
 		}
 
@@ -509,7 +535,8 @@ void text_ss_update(void *data, obs_data_t *settings,
 			for (unsigned int i = 0; i < texts.size(); i++) {
 				add_text_src(text_ss, &new_text_srcs.da, NULL,
 					     texts[i], &cx, &cy, settings,
-					     text_creator);
+					     text_creator, overlay_preset,
+					     overlay_canvas);
 				bfree((void *)texts[i]);
 			}
 		}
@@ -549,7 +576,9 @@ void text_ss_update(void *data, obs_data_t *settings,
 					add_text_src(text_ss, &new_text_srcs.da,
 						     dir_path.array, NULL, &cx,
 						     &cy, settings,
-						     text_creator);
+						     text_creator,
+						     overlay_preset,
+						     overlay_canvas);
 				}
 
 				dstr_free(&dir_path);
@@ -557,7 +586,8 @@ void text_ss_update(void *data, obs_data_t *settings,
 			} else {
 				add_text_src(text_ss, &new_text_srcs.da, path,
 					     NULL, &cx, &cy, settings,
-					     text_creator);
+					     text_creator, overlay_preset,
+					     overlay_canvas);
 			}
 
 			obs_data_release(item);
@@ -590,6 +620,8 @@ void text_ss_update(void *data, obs_data_t *settings,
 	text_ss->tr_speed = new_speed;
 	text_ss->tr_name = tr_name;
 	text_ss->slide_time = (float)new_duration / 1000.0f;
+	text_ss->overlay_preset = overlay_preset;
+	text_ss->overlay_layout = overlay_layout;
 
 	text_ss->dock_can_get_texts = true;
 	pthread_cond_signal(&text_ss->dock_get_texts);
@@ -607,49 +639,56 @@ void text_ss_update(void *data, obs_data_t *settings,
 
 	/* ------------------------- */
 
-	const char *res_str = obs_data_get_string(settings, S_CUSTOM_SIZE);
-	bool aspect_only = false, use_auto = true;
-	int cx_in = 0, cy_in = 0;
+	if (overlay_preset_is_modern(overlay_preset)) {
+		cx = overlay_canvas.width;
+		cy = overlay_canvas.height;
+	} else {
+		const char *res_str =
+			obs_data_get_string(settings, S_CUSTOM_SIZE);
+		bool aspect_only = false, use_auto = true;
+		int cx_in = 0, cy_in = 0;
 
-	if (strcmp(res_str, T_CUSTOM_SIZE_AUTO) != 0) {
+		if (strcmp(res_str, T_CUSTOM_SIZE_AUTO) != 0) {
 #ifdef _WIN32
-		int ret = sscanf_s(res_str, "%dx%d", &cx_in, &cy_in);
+			int ret = sscanf_s(res_str, "%dx%d", &cx_in, &cy_in);
 #else
-		int ret = sscanf(res_str, "%dx%d", &cx_in, &cy_in);
-#endif
-		if (ret == 2) {
-			aspect_only = false;
-			use_auto = false;
-		} else {
-#ifdef _WIN32
-			ret = sscanf_s(res_str, "%d:%d", &cx_in, &cy_in);
-#else
-			ret = sscanf(res_str, "%d:%d", &cx_in, &cy_in);
+			int ret = sscanf(res_str, "%dx%d", &cx_in, &cy_in);
 #endif
 			if (ret == 2) {
-				aspect_only = true;
+				aspect_only = false;
 				use_auto = false;
+			} else {
+#ifdef _WIN32
+				ret = sscanf_s(res_str, "%d:%d", &cx_in,
+					       &cy_in);
+#else
+				ret = sscanf(res_str, "%d:%d", &cx_in, &cy_in);
+#endif
+				if (ret == 2) {
+					aspect_only = true;
+					use_auto = false;
+				}
 			}
 		}
-	}
 
-	if (!use_auto) {
-		double cx_f = (double)cx;
-		double cy_f = (double)cy;
+		if (!use_auto) {
+			double cx_f = (double)cx;
+			double cy_f = (double)cy;
 
-		double old_aspect = cx_f / cy_f;
-		double new_aspect = (double)cx_in / (double)cy_in;
+			double old_aspect = cx_f / cy_f;
+			double new_aspect = (double)cx_in / (double)cy_in;
 
-		if (aspect_only) {
-			if (fabs(old_aspect - new_aspect) > EPSILON) {
-				if (new_aspect > old_aspect)
-					cx = (uint32_t)(cy_f * new_aspect);
-				else
-					cy = (uint32_t)(cx_f / new_aspect);
+			if (aspect_only) {
+				if (fabs(old_aspect - new_aspect) > EPSILON) {
+					if (new_aspect > old_aspect)
+						cx = (uint32_t)(cy_f * new_aspect);
+					else
+						cy = (uint32_t)(cx_f / new_aspect);
+				}
+			} else {
+				cx = (uint32_t)cx_in;
+				cy = (uint32_t)cy_in;
 			}
-		} else {
-			cx = (uint32_t)cx_in;
-			cy = (uint32_t)cy_in;
 		}
 	}
 
@@ -666,7 +705,11 @@ void text_ss_update(void *data, obs_data_t *settings,
 	text_ss->cur_item = 0;
 	text_ss->elapsed = 0.0f;
 	obs_transition_set_size(text_ss->transition, cx, cy);
-	(*set_alignment)(text_ss->transition, settings);
+	if (overlay_preset_is_modern(overlay_preset))
+		obs_transition_set_alignment(text_ss->transition,
+					     OBS_ALIGN_CENTER);
+	else
+		(*set_alignment)(text_ss->transition, settings);
 	obs_transition_set_scale_type(text_ss->transition,
 				      OBS_TRANSITION_SCALE_ASPECT);
 
@@ -722,6 +765,34 @@ static obs_source_t *get_transition(struct text_slideshow *text_ss)
 	return tr;
 }
 
+static OverlayLayout get_overlay_layout(struct text_slideshow *text_ss)
+{
+	pthread_mutex_lock(&text_ss->mutex);
+	const OverlayLayout layout = text_ss->overlay_layout;
+	pthread_mutex_unlock(&text_ss->mutex);
+	return layout;
+}
+
+static bool modern_canvas_changed(struct text_slideshow *text_ss)
+{
+	const OverlayLayout layout = get_overlay_layout(text_ss);
+	if (!overlay_preset_is_modern(layout.preset))
+		return false;
+	const OverlayCanvas canvas = overlay_current_canvas();
+	return canvas.width != layout.canvas.width ||
+	       canvas.height != layout.canvas.height;
+}
+
+static bool transition_has_visible_source(obs_source_t *transition)
+{
+	obs_source_t *active_source =
+		obs_transition_get_active_source(transition);
+	if (!active_source)
+		return false;
+	obs_source_release(active_source);
+	return true;
+}
+
 static void text_ss_update_size(struct text_slideshow *text_ss)
 {
 	// There is a bug where privately created text sources do
@@ -730,6 +801,8 @@ static void text_ss_update_size(struct text_slideshow *text_ss)
 	// issue. This function serves as a workaround for this
 	// issue by retrieving the dimensions of the text source
 	// during a subsequent video render call for the text slideshow
+	if (overlay_preset_is_modern(get_overlay_layout(text_ss).preset))
+		return;
 
 	pthread_mutex_lock(&text_ss->out_of_date_size_mutex);
 	if (!text_ss->sources_out_of_date.empty()) {
@@ -784,6 +857,10 @@ void text_ss_video_render(void *data, gs_effect_t *effect)
 
 	text_ss_update_size(text_ss);
 	if (transition) {
+		const OverlayLayout layout = get_overlay_layout(text_ss);
+		if (overlay_preset_is_modern(layout.preset) &&
+		    transition_has_visible_source(transition))
+			overlay_render_banner(layout);
 		obs_source_video_render(transition);
 		obs_source_release(transition);
 	}
@@ -794,6 +871,15 @@ void text_ss_video_render(void *data, gs_effect_t *effect)
 void text_ss_video_tick(void *data, float seconds)
 {
 	struct text_slideshow *text_ss = (text_slideshow *)data;
+	if (modern_canvas_changed(text_ss)) {
+		obs_data_t *settings =
+			obs_source_get_settings(text_ss->source);
+		if (settings) {
+			obs_source_update(text_ss->source, settings);
+			obs_data_release(settings);
+		}
+		return;
+	}
 
 	if (!text_ss->transition || !text_ss->slide_time)
 		return;
@@ -939,6 +1025,7 @@ uint32_t text_ss_height(void *data)
 
 void ss_defaults(obs_data_t *settings)
 {
+	overlay_set_default_preset(settings);
 	obs_data_set_default_string(settings, S_TRANSITION, "fade");
 	obs_data_set_default_int(settings, S_SLIDE_TIME, 8000);
 	obs_data_set_default_int(settings, S_TR_SPEED, 700);
@@ -979,7 +1066,6 @@ static bool use_custom_delim_changed(obs_properties_t *props, obs_property_t *p,
 void ss_properites(void *data, obs_properties_t *props)
 {
 	struct text_slideshow *text_ss = (text_slideshow *)data;
-	struct obs_video_info ovi;
 	obs_property_t *p;
 	int cx;
 	int cy;
@@ -987,11 +1073,22 @@ void ss_properites(void *data, obs_properties_t *props)
 
 	/* ----------------- */
 
-	obs_get_video_info(&ovi);
-	cx = (int)ovi.base_width;
-	cy = (int)ovi.base_height;
+	const OverlayCanvas canvas = overlay_current_canvas();
+	cx = (int)canvas.width;
+	cy = (int)canvas.height;
 
 	/* ----------------- */
+	p = obs_properties_add_list(props, S_OVERLAY_PRESET, T_OVERLAY_PRESET,
+				    OBS_COMBO_TYPE_LIST,
+				    OBS_COMBO_FORMAT_STRING);
+	obs_property_list_add_string(p, T_OVERLAY_PRESET_LEGACY,
+				     OVERLAY_PRESET_LEGACY);
+	obs_property_list_add_string(p, T_OVERLAY_PRESET_HYMN_LYRICS,
+				     OVERLAY_PRESET_HYMN_LYRICS);
+	obs_property_list_add_string(p, T_OVERLAY_PRESET_SPEAKER,
+				     OVERLAY_PRESET_SPEAKER);
+	obs_property_list_add_string(p, T_OVERLAY_PRESET_QUOTE,
+				     OVERLAY_PRESET_QUOTE);
 
 	p = obs_properties_add_bool(props, S_READ_SINGLE_FILE,
 				    T_USE_SINGLE_FILE);

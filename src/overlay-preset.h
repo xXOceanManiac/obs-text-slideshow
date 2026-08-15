@@ -1,6 +1,7 @@
 #pragma once
 
 #include <obs-data.h>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -92,6 +93,14 @@ constexpr float QUOTE_ATTRIBUTION_FONT_SCALE = 0.026f;
 constexpr float FONT_WIDTH_ESTIMATE = 0.56f;
 constexpr float FONT_TO_LINE_HEIGHT = 0.72f;
 constexpr float MIN_FONT_SIZE = 12.0f;
+
+constexpr uint8_t BANNER_RED = 9;
+constexpr uint8_t BANNER_GREEN = 27;
+constexpr uint8_t BANNER_BLUE = 55;
+constexpr float HYMN_BANNER_OPACITY = 0.74f;
+constexpr float LOWER_THIRD_BANNER_OPACITY = 0.78f;
+constexpr size_t HYMN_FADE_STEPS = 20;
+constexpr size_t LOWER_THIRD_FACET_COUNT = 4;
 } // namespace overlay_style
 
 OverlayPreset overlay_preset_from_name(const char *name);

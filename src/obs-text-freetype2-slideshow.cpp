@@ -18,7 +18,9 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
+#include <cmath>
 #include "obs-text-slideshow.h"
+#include "overlay-render.h"
 #include "files.h"
 
 #define TEXT_FREETYPE2_SS_ID "text-freetype2-slideshow"
@@ -65,14 +67,22 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #define DEFAULT_FACE "Sans Serif"
 #endif
 
+#ifdef _WIN32
+#define MODERN_SERIF_FACE "Georgia"
+#elif __APPLE__
+#define MODERN_SERIF_FACE "Times New Roman"
+#else
+#define MODERN_SERIF_FACE "DejaVu Serif"
+#endif
+
 static const char *freetype2_getname(void *unused)
 {
 	UNUSED_PARAMETER(unused);
 	return obs_module_text("TextFreetype2Slideshow");
 }
 
-static obs_source_t *create_freetype2(const char *file_path, const char *text,
-				      obs_data_t *text_ss_settings)
+static obs_source_t *create_freetype2_legacy(
+	const char *file_path, const char *text, obs_data_t *text_ss_settings)
 {
 	obs_data_t *settings = obs_data_create();
 	obs_source_t *source;
@@ -106,6 +116,48 @@ static obs_source_t *create_freetype2(const char *file_path, const char *text,
 	obs_data_release(settings);
 
 	return source;
+}
+
+static obs_source_t *create_freetype2_overlay_text(
+	const OverlayTextItem &item, obs_data_t *text_ss_settings)
+{
+	obs_data_t *settings = obs_data_create();
+	obs_data_t *font = obs_data_create();
+	obs_data_set_string(font, S_FACE, MODERN_SERIF_FACE);
+	obs_data_set_int(font, S_SIZE,
+			 static_cast<long long>(std::lround(item.font_size)));
+	obs_data_set_int(font, S_FLAGS, 0);
+	obs_data_set_string(font, S_STYLE, "Regular");
+	obs_data_set_obj(settings, S_FONT, font);
+	obs_data_set_bool(settings, S_DROP_SHADOW, true);
+	obs_data_set_bool(settings, S_OUTLINE, true);
+	obs_data_set_bool(settings, S_WORD_WRAP, false);
+	obs_data_set_int(settings, S_COLOR_1, 0xFFFFFFFF);
+	obs_data_set_int(settings, S_COLOR_2, 0xFFFFFFFF);
+	obs_data_set_int(settings, S_CUSTOM_WIDTH, 0);
+	obs_data_set_bool(settings, S_FROM_FILE, false);
+	obs_data_set_bool(settings, S_LOG_MODE, false);
+	obs_data_set_int(settings, S_LOG_LINES, 6);
+	obs_data_set_bool(settings, S_ANTIALIASING,
+			  obs_data_get_bool(text_ss_settings, S_ANTIALIASING));
+	obs_data_set_string(settings, S_TEXT, item.text.c_str());
+
+	obs_source_t *source = obs_source_create_private(
+		"text_ft2_source", item.text.c_str(), settings);
+	obs_data_release(font);
+	obs_data_release(settings);
+	return source;
+}
+
+static obs_source_t *create_freetype2(const char *file_path, const char *text,
+				      obs_data_t *text_ss_settings)
+{
+	if (!overlay_preset_is_modern(
+		    overlay_preset_from_settings(text_ss_settings)))
+		return create_freetype2_legacy(file_path, text,
+					       text_ss_settings);
+	return overlay_create_slide_source(file_path, text, text_ss_settings,
+					   create_freetype2_overlay_text);
 }
 
 inline static void update_freetype2_alignment(obs_source_t *transition,
