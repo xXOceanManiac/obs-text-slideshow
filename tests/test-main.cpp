@@ -1,4 +1,5 @@
 #include "files.h"
+#include "overlay-preset.h"
 #include "slideshow-state.h"
 #include "utils.h"
 
@@ -6,6 +7,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <cmath>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -39,6 +41,11 @@ bool textsEqual(const std::vector<char *> &actual,
 			return false;
 	}
 	return true;
+}
+
+bool nearlyEqual(float actual, float expected, float epsilon = 0.01f)
+{
+	return std::fabs(actual - expected) <= epsilon;
 }
 
 std::filesystem::path writeFixture(const char *name, const std::string &data)
@@ -204,6 +211,172 @@ void testSlideshowState()
 	      "paused state blocks advancement");
 }
 
+void testOverlayPresetCompatibility()
+{
+	obs_data_t *settings = obs_data_create();
+	check(overlay_preset_from_settings(settings) == OverlayPreset::Legacy,
+	      "a saved source without a preset loads as legacy");
+	overlay_set_default_preset(settings);
+	check(std::string(obs_data_get_default_string(settings,
+						      S_OVERLAY_PRESET)) ==
+		      OVERLAY_PRESET_LEGACY,
+	      "the serialized preset default is legacy");
+
+	const OverlayPreset presets[] = {
+		OverlayPreset::Legacy,
+		OverlayPreset::HymnLyrics,
+		OverlayPreset::Speaker,
+		OverlayPreset::Quote,
+	};
+	for (OverlayPreset preset : presets) {
+		obs_data_set_string(settings, S_OVERLAY_PRESET,
+				    overlay_preset_name(preset));
+		check(overlay_preset_from_settings(settings) == preset,
+		      "preset setting round-trips through OBS data");
+	}
+	obs_data_set_string(settings, S_OVERLAY_PRESET, "future-value");
+	check(overlay_preset_from_settings(settings) == OverlayPreset::Legacy,
+	      "an unknown preset safely falls back to legacy");
+	obs_data_release(settings);
+}
+
+void testOverlayContentInterpretation()
+{
+	OverlayContent content = overlay_interpret_content(
+		OverlayPreset::HymnLyrics, "Line one\n\nLine three");
+	check(content.primary == "Line one\n\nLine three" &&
+		      content.secondary.empty(),
+	      "hymn lyrics preserve the complete slide and line breaks");
+
+	content = overlay_interpret_content(
+		OverlayPreset::Speaker,
+		"\n  Alice Example  \r\n\t\n Relief Society President \n Sunday Message ");
+	check(content.primary == "Alice Example",
+	      "speaker uses the first non-empty line as the name");
+	check(content.secondary ==
+		      "Relief Society President\nSunday Message",
+	      "speaker joins remaining non-empty lines as details");
+	content = overlay_interpret_content(OverlayPreset::Speaker,
+					    "\nAlice Example\n");
+	check(content.primary == "Alice Example" && content.secondary.empty(),
+	      "a name-only speaker slide remains valid");
+
+	content = overlay_interpret_content(
+		OverlayPreset::Quote,
+		"Be still\nand know.\n\xE2\x80\x94 Psalm 46:10\n");
+	check(content.primary == "Be still\nand know.",
+	      "quote removes only a recognized final attribution line");
+	check(content.secondary == "\xE2\x80\x94 Psalm 46:10",
+	      "quote preserves an em-dash attribution for display");
+	content = overlay_interpret_content(OverlayPreset::Quote,
+					    "Words\n\xE2\x80\x93 Author");
+	check(content.secondary == "\xE2\x80\x93 Author",
+	      "quote recognizes an en-dash attribution");
+	content = overlay_interpret_content(OverlayPreset::Quote,
+					    "Words\n-- Author");
+	check(content.secondary == "-- Author",
+	      "quote recognizes a double-hyphen attribution");
+	content = overlay_interpret_content(OverlayPreset::Quote,
+					    "Words\n- not attribution");
+	check(content.primary == "Words\n- not attribution" &&
+		      content.secondary.empty(),
+	      "quote keeps an unrecognized final line in the quotation");
+}
+
+void testOverlayLayouts()
+{
+	const OverlayCanvas canvases[] = {
+		{1280, 720},
+		{1920, 1080},
+		{2560, 1440},
+		{1024, 768},
+	};
+	const OverlayPreset presets[] = {
+		OverlayPreset::HymnLyrics,
+		OverlayPreset::Speaker,
+		OverlayPreset::Quote,
+	};
+
+	for (OverlayCanvas canvas : canvases) {
+		for (OverlayPreset preset : presets) {
+			const OverlayLayout layout =
+				overlay_calculate_layout(preset, canvas);
+			check(layout.canvas.width == canvas.width &&
+				      layout.canvas.height == canvas.height,
+			      "layout retains the requested canvas size");
+			check(overlay_rect_inside_canvas(layout.banner, canvas),
+			      "banner remains inside the canvas");
+			check(overlay_rect_inside_canvas(layout.text_safe, canvas),
+			      "text-safe region remains inside the canvas");
+			check(overlay_rect_inside_canvas(layout.primary_text,
+							canvas),
+			      "primary text region remains inside the canvas");
+			check(nearlyEqual(layout.banner.y + layout.banner.height,
+					  static_cast<float>(canvas.height)),
+			      "modern banner reaches the bottom canvas edge");
+
+			if (preset == OverlayPreset::HymnLyrics) {
+				const float share = layout.banner.height /
+						    static_cast<float>(canvas.height);
+				check(share >= 0.25f && share <= 0.30f,
+				      "hymn banner uses the lower 25-30 percent");
+			} else {
+				check(nearlyEqual(layout.transition_top_x,
+						  canvas.width * 0.45f),
+				      "lower-third transition begins at 45 percent");
+				check(nearlyEqual(layout.transition_bottom_x,
+						  canvas.width * 0.65f),
+				      "lower-third transition ends at 65 percent");
+				check(layout.text_safe.x + layout.text_safe.width <=
+					      layout.transition_top_x,
+				      "text-safe region ends before the transition");
+			}
+
+			const OverlayContent content =
+				overlay_interpret_content(
+					preset,
+					preset == OverlayPreset::Speaker
+						? "Alex Example\nMeeting Speaker"
+						: "A representative line of overlay text\nSecond line\n-- Attribution");
+			const auto items =
+				overlay_build_text_items(preset, content, layout);
+			for (const OverlayTextItem &item : items) {
+				check(overlay_rect_inside_canvas(item.bounds,
+								canvas),
+				      "every text item remains inside the canvas");
+				if (preset != OverlayPreset::HymnLyrics) {
+					check(item.bounds.x + item.bounds.width <=
+						      layout.transition_top_x,
+					      "text item does not enter the transition");
+				}
+			}
+		}
+	}
+}
+
+void testOverlayFallbackAndEmptySlides()
+{
+	const OverlayCanvas fallback = overlay_resolve_canvas(0, 0);
+	check(fallback.width == overlay_style::FALLBACK_CANVAS_WIDTH &&
+		      fallback.height == overlay_style::FALLBACK_CANVAS_HEIGHT,
+	      "missing video information uses the documented canvas fallback");
+	const OverlayCanvas partial = overlay_resolve_canvas(1920, 0);
+	check(partial.width == overlay_style::FALLBACK_CANVAS_WIDTH &&
+		      partial.height == overlay_style::FALLBACK_CANVAS_HEIGHT,
+	      "partial video information also uses a coherent fallback");
+
+	const OverlayCanvas canvas = {1920, 1080};
+	for (OverlayPreset preset : {OverlayPreset::HymnLyrics,
+				     OverlayPreset::Speaker,
+				     OverlayPreset::Quote}) {
+		const OverlayContent empty =
+			overlay_interpret_content(preset, "\n\n");
+		const auto items = overlay_build_text_items(
+			preset, empty, overlay_calculate_layout(preset, canvas));
+		check(items.empty(), "empty modern slides create no text items");
+	}
+}
+
 } // namespace
 
 int main()
@@ -214,6 +387,10 @@ int main()
 	testEmptyAndUtf16Files();
 	testStringHelpers();
 	testSlideshowState();
+	testOverlayPresetCompatibility();
+	testOverlayContentInterpretation();
+	testOverlayLayouts();
+	testOverlayFallbackAndEmptySlides();
 
 	if (failures != 0) {
 		std::cerr << failures << " test assertion(s) failed\n";
