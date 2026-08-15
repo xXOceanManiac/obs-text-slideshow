@@ -9,6 +9,6 @@ using OverlayTextSourceFactory = obs_source_t *(*)(
 
 obs_source_t *overlay_create_slide_source(
 	const char *file_path, const char *text, obs_data_t *slideshow_settings,
-	OverlayTextSourceFactory text_source_factory, obs_source_t *owner_source);
+	OverlayTextSourceFactory text_source_factory);
 
 void overlay_render_banner(const OverlayLayout &layout);
