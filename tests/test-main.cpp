@@ -75,6 +75,23 @@ float firstFontForRole(const std::vector<OverlayTextItem> &items,
 	return -1.0f;
 }
 
+const OverlayTextItem *firstItemForRole(
+	const std::vector<OverlayTextItem> &items, OverlayTextRole role)
+{
+	for (const OverlayTextItem &item : items) {
+		if (item.role == role)
+			return &item;
+	}
+	return nullptr;
+}
+
+size_t visualLineCount(const std::string &text)
+{
+	if (text.empty())
+		return 0;
+	return 1 + static_cast<size_t>(std::count(text.begin(), text.end(), '\n'));
+}
+
 std::filesystem::path writeFixture(const char *name, const std::string &data)
 {
 	const std::filesystem::path directory(TEST_SCRATCH_DIR);
@@ -412,13 +429,7 @@ void testOverlayLayouts()
 						      layout.fade_inner_top_x,
 					      "text item does not enter the transition");
 				}
-				check(rectInsideRect(item.bounds,
-						     preset == OverlayPreset::HymnLyrics
-							     ? layout.text_safe
-							     : item.role ==
-								       OverlayTextRole::Secondary
-								     ? layout.secondary_text
-								     : layout.primary_text),
+				check(rectInsideRect(item.bounds, layout.text_safe),
 				      "text item remains inside its assigned safe region");
 			}
 		}
@@ -469,8 +480,63 @@ void testOverlayTypographyScales()
 		check(nearlyEqual(firstFontForRole(items, OverlayTextRole::Secondary),
 				  height * overlay_style::
 					  QUOTE_ATTRIBUTION_FONT_SCALE),
-		      "quote-attribution typography follows the canvas scale");
+			      "quote-attribution typography follows the canvas scale");
 	}
+
+	const auto modern = overlay_build_text_items(
+		OverlayPreset::Speaker,
+		{"Alex Example", "Meeting Speaker"},
+		overlay_calculate_layout(OverlayPreset::Speaker, {1920, 1080}));
+	const OverlayTextItem *name =
+		firstItemForRole(modern, OverlayTextRole::Primary);
+	const OverlayTextItem *detail =
+		firstItemForRole(modern, OverlayTextRole::Secondary);
+	check(name && name->weight == OverlayFontWeight::Semibold,
+	      "speaker names request the semibold-or-bold weight");
+	check(detail && detail->weight == OverlayFontWeight::Regular,
+	      "speaker details request regular weight");
+	check(firstFontForRole(modern, OverlayTextRole::Primary) >= 72.0f &&
+		      firstFontForRole(modern, OverlayTextRole::Primary) <= 78.0f,
+	      "1080p speaker names remain in the 72-78px range");
+	check(firstFontForRole(modern, OverlayTextRole::Secondary) >= 37.0f &&
+		      firstFontForRole(modern, OverlayTextRole::Secondary) <= 44.0f,
+	      "1080p speaker details remain in the 37-44px range");
+
+	const auto hymn = overlay_build_text_items(
+		OverlayPreset::HymnLyrics, {"First line\nSecond line", {}},
+		overlay_calculate_layout(OverlayPreset::HymnLyrics,
+					 {1920, 1080}));
+	const OverlayTextItem *lyric =
+		firstItemForRole(hymn, OverlayTextRole::Lyrics);
+	check(lyric && lyric->font_size >= 58.0f && lyric->font_size <= 62.0f,
+	      "normal 1080p hymn lyrics remain in the 58-62px range");
+	check(lyric && lyric->weight == OverlayFontWeight::Medium,
+	      "hymn lyrics request Medium with a Regular fallback");
+
+	const auto quote = overlay_build_text_items(
+		OverlayPreset::Quote, {"Faith carries us.", "\xE2\x80\x94 Author"},
+		overlay_calculate_layout(OverlayPreset::Quote, {1920, 1080}));
+	check(firstFontForRole(quote, OverlayTextRole::Primary) >= 44.0f &&
+		      firstFontForRole(quote, OverlayTextRole::Primary) <= 46.0f,
+	      "normal 1080p quotations remain in the 44-46px range");
+	check(firstFontForRole(quote, OverlayTextRole::Secondary) >= 28.0f &&
+		      firstFontForRole(quote, OverlayTextRole::Secondary) <= 31.0f,
+	      "1080p attributions remain in the 28-31px range");
+	check(overlay_style::QUOTE_TEXT_MIN_FONT_SCALE * 1080.0f >= 34.0f &&
+		      overlay_style::QUOTE_TEXT_MIN_FONT_SCALE * 1080.0f <= 36.0f,
+	      "long quotations retain the 34-36px minimum target");
+	check(overlay_style::HYMN_LINE_SPACING >= 1.14f &&
+		      overlay_style::HYMN_LINE_SPACING <= 1.15f &&
+		      overlay_style::LOWER_THIRD_LINE_SPACING >= 1.15f &&
+		      overlay_style::LOWER_THIRD_LINE_SPACING <= 1.20f,
+	      "modern multiline blocks use restrained broadcast line spacing");
+	check(std::string(overlay_style::LINUX_FONT_FACE) == "Noto Sans" &&
+		      std::string(overlay_style::LINUX_FONT_FALLBACK) ==
+			      "DejaVu Sans" &&
+		      std::string(overlay_style::WINDOWS_FONT_FACE) ==
+			      "Segoe UI" &&
+		      std::string(overlay_style::WINDOWS_FONT_FALLBACK) == "Arial",
+	      "modern presets document the native sans-serif fallback chain");
 
 	check(overlay_style::BANNER_RED == 0 &&
 		      overlay_style::BANNER_GREEN == 81 &&
@@ -524,7 +590,6 @@ void testLowerThirdFade()
 void testRuntimeQuoteWrapping()
 {
 	const std::string sample =
-		"\xE2\x80\x9C"
 		"Faith is not to have a perfect knowledge of things;\n"
 		"therefore if ye have faith ye hope for things which are not seen, which are true.\n"
 		"\xE2\x80\x94 Alma 32:21";
@@ -536,34 +601,55 @@ void testRuntimeQuoteWrapping()
 		OverlayPreset::Quote, {1920, 1080});
 	const auto items =
 		overlay_build_text_items(OverlayPreset::Quote, content, layout);
-	check(countTextRole(items, OverlayTextRole::Primary) == 4,
-	      "runtime quote wraps into four readable quotation lines");
+	check(countTextRole(items, OverlayTextRole::Primary) == 1,
+	      "runtime quote uses one cohesive quotation child");
 	check(countTextRole(items, OverlayTextRole::Secondary) == 1,
 	      "runtime quote keeps attribution on one line");
 	check(nearlyEqual(firstFontForRole(items, OverlayTextRole::Primary),
-			  48.0f),
-	      "runtime quote renders at the 1080p 48px target");
+			  44.0f),
+	      "runtime quote renders at the 1080p 44px target");
 	check(nearlyEqual(firstFontForRole(items, OverlayTextRole::Secondary),
-			  32.0f),
-	      "runtime attribution renders at the 1080p 32px target");
+			  30.0f),
+	      "runtime attribution renders at the 1080p 30px target");
 	check(nearlyEqual(layout.text_safe.width / 1920.0f, 0.367f),
 	      "quote safe width ends at the 41.5 percent fade boundary");
-	const std::vector<std::string> expected_lines = {
-		"\xE2\x80\x9C"
-		"Faith is not to have a",
-		"perfect knowledge of things;",
-		"therefore if ye have faith ye hope for",
-		"things which are not seen, which are true.",
-	};
-	size_t quote_index = 0;
-	for (const OverlayTextItem &item : items) {
-		if (item.role == OverlayTextRole::Primary) {
-			check(quote_index < expected_lines.size() &&
-				      item.text == expected_lines[quote_index],
-			      "runtime quote uses balanced shared-model lines");
-			++quote_index;
-		}
+	const std::string expected_quote =
+		"Faith is not to have a perfect\n"
+		"knowledge of things; therefore if\n"
+		"ye have faith ye hope for things\n"
+		"which are not seen, which are true.";
+	const OverlayTextItem *quote =
+		firstItemForRole(items, OverlayTextRole::Primary);
+	check(quote && visualLineCount(quote->text) == 4,
+	      "the Alma quotation contains four joined visual lines");
+	check(quote && quote->text == expected_quote,
+	      "the Alma quotation uses balanced shared-model line breaks");
+	check(quote && quote->weight == OverlayFontWeight::Regular,
+	      "quotation text requests regular weight");
+	const OverlayTextItem *attribution =
+		firstItemForRole(items, OverlayTextRole::Secondary);
+	check(attribution &&
+		      attribution->weight == OverlayFontWeight::Semibold,
+	      "quote attribution requests the semibold-or-bold weight");
+	check(quote && attribution &&
+		      attribution->bounds.y >
+			      quote->bounds.y + quote->bounds.height,
+	      "quotation and attribution retain a clear visual gap");
+	if (quote && attribution) {
+		const float top_gap = quote->bounds.y - layout.text_safe.y;
+		const float bottom_gap = layout.text_safe.y +
+			layout.text_safe.height - attribution->bounds.y -
+			attribution->bounds.height;
+		check(nearlyEqual(top_gap, bottom_gap),
+		      "quotation and attribution are centered as one group");
 	}
+
+	const auto unattributed = overlay_build_text_items(
+		OverlayPreset::Quote, {"A quotation without attribution.", {}},
+		layout);
+	check(countTextRole(unattributed, OverlayTextRole::Primary) == 1 &&
+		      countTextRole(unattributed, OverlayTextRole::Secondary) == 0,
+	      "quote attribution remains an optional separate child");
 }
 
 void testSpeakerDetailFitting()
@@ -574,6 +660,10 @@ void testSpeakerDetailFitting()
 		OverlayPreset::Speaker,
 		{"Elder Example", "Of the Quorum of the Twelve Apostles"}, layout);
 	check(countTextRole(items, OverlayTextRole::Secondary) == 1,
+	      "the runtime speaker uses one cohesive detail child");
+	const OverlayTextItem *detail =
+		firstItemForRole(items, OverlayTextRole::Secondary);
+	check(detail && visualLineCount(detail->text) == 1,
 	      "the runtime speaker subtitle remains one visual line");
 	const float fitted = firstFontForRole(items, OverlayTextRole::Secondary);
 	check(fitted >= 37.0f && fitted <= 44.0f,
@@ -584,8 +674,34 @@ void testSpeakerDetailFitting()
 		{"Elder Example",
 		 "A deliberately much longer calling or talk title that cannot fit safely on one visual line"},
 		layout);
-	check(countTextRole(items, OverlayTextRole::Secondary) > 1,
-	      "a genuinely long speaker subtitle still wraps safely");
+	check(countTextRole(items, OverlayTextRole::Secondary) == 1,
+	      "a long speaker subtitle remains one cohesive detail child");
+	detail = firstItemForRole(items, OverlayTextRole::Secondary);
+	check(detail && visualLineCount(detail->text) > 1,
+	      "a genuinely long speaker subtitle wraps in the shared model");
+	check(detail && detail->font_size >= 37.0f,
+	      "wrapped speaker details remain at a readable font size");
+
+	items = overlay_build_text_items(
+		OverlayPreset::Speaker,
+		{"Elder Example", "First semantic detail\nSecond semantic detail"},
+		layout);
+	detail = firstItemForRole(items, OverlayTextRole::Secondary);
+	check(detail && detail->text ==
+				"First semantic detail\nSecond semantic detail",
+	      "multiple speaker detail lines remain in one native child");
+	const OverlayTextItem *name =
+		firstItemForRole(items, OverlayTextRole::Primary);
+	check(name && countTextRole(items, OverlayTextRole::Primary) == 1,
+	      "speaker names use one native child");
+	if (name && detail) {
+		const float top_gap = name->bounds.y - layout.text_safe.y;
+		const float bottom_gap = layout.text_safe.y +
+			layout.text_safe.height - detail->bounds.y -
+			detail->bounds.height;
+		check(nearlyEqual(top_gap, bottom_gap),
+		      "speaker name and details are centered as one group");
+	}
 }
 
 void testOverlayFallbackAndEmptySlides()
