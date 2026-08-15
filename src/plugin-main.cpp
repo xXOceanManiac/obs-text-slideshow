@@ -26,6 +26,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
 
+static constexpr char TEXT_SLIDESHOW_DOCK_ID[] = "obs-text-slideshow";
+
 extern void load_text_freetype2_slideshow();
 #ifdef _WIN32
 extern void load_text_gdiplus_slideshow();
@@ -42,7 +44,7 @@ bool obs_module_load(void)
 		static_cast<QMainWindow *>(obs_frontend_get_main_window());
 	obs_frontend_push_ui_translation(obs_module_get_string);
 	auto *tmp = new TextSlideshowDock(main_window);
-	obs_frontend_add_custom_qdock("obs-text-slideshow", tmp);
+	obs_frontend_add_custom_qdock(TEXT_SLIDESHOW_DOCK_ID, tmp);
 	obs_frontend_pop_ui_translation();
 
 	blog(LOG_INFO, "plugin loaded successfully (version %s)",
