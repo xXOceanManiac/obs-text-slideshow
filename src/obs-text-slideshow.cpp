@@ -19,6 +19,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "obs-text-slideshow.h"
 #include <vector>
 #include <algorithm>
+#include <new>
 #include "files.h"
 
 using std::vector;
@@ -155,7 +156,7 @@ static void add_text_src(struct text_slideshow *text_ss, struct darray *array,
 		if (text == NULL ||
 		    (strlen(text) > 0 && (new_cx == 0 || new_cy == 0))) {
 			pthread_mutex_lock(&text_ss->out_of_date_size_mutex);
-			text_ss->sources_out_of_date->insert(new_source);
+			text_ss->sources_out_of_date.insert(new_source);
 			pthread_mutex_unlock(&text_ss->out_of_date_size_mutex);
 		} else {
 			if (new_cx > *cx)
@@ -192,24 +193,30 @@ void text_ss_destroy(void *data)
 {
 	struct text_slideshow *text_ss = (text_slideshow *)data;
 
+	if (!text_ss)
+		return;
+
+	if (text_ss->transition)
+		obs_source_remove_active_child(text_ss->source,
+					       text_ss->transition);
 	obs_source_release(text_ss->transition);
 	free_text_srcs(&text_ss->text_srcs.da);
 	pthread_mutex_destroy(&text_ss->mutex);
 	pthread_cond_destroy(&text_ss->dock_get_texts);
 	pthread_mutex_destroy(&text_ss->out_of_date_size_mutex);
-	delete text_ss->sources_out_of_date;
-	bfree(text_ss);
+	delete text_ss;
 }
 
 static void get_texts(void *data, calldata_t *cd)
 {
-	vector<const char *> *texts =
-		(vector<const char *> *)calldata_ptr(cd, "texts");
+	vector<string> *texts = (vector<string> *)calldata_ptr(cd, "texts");
 	struct text_slideshow *text_ss = (text_slideshow *)data;
+	if (!texts)
+		return;
 
 	pthread_mutex_lock(&text_ss->mutex);
 
-	if (!text_ss->dock_can_get_texts) {
+	while (!text_ss->dock_can_get_texts) {
 		pthread_cond_wait(&text_ss->dock_get_texts, &text_ss->mutex);
 	}
 
@@ -218,9 +225,9 @@ static void get_texts(void *data, calldata_t *cd)
 
 	for (size_t i = 0; i < text_srcs.num; i++) {
 		if (text_srcs.array[i].text) {
-			texts->push_back(text_srcs.array[i].text);
+			texts->emplace_back(text_srcs.array[i].text);
 		} else if (text_srcs.array[i].file_path) {
-			texts->push_back(text_srcs.array[i].file_path);
+			texts->emplace_back(text_srcs.array[i].file_path);
 		}
 	}
 
@@ -243,6 +250,8 @@ static void do_transition(void *data, bool to_null)
 {
 	struct text_slideshow *text_ss = (text_slideshow *)data;
 	bool valid = item_valid(text_ss);
+	if (!text_ss->transition)
+		return;
 
 	if (valid && text_ss->use_cut) {
 		obs_transition_set(
@@ -284,14 +293,39 @@ static void dock_transition(void *data, calldata_t *cd)
 
 void *text_ss_create(obs_data_t *settings, obs_source_t *source)
 {
-	struct text_slideshow *text_ss =
-		(text_slideshow *)bzalloc(sizeof(*text_ss));
+	struct text_slideshow *text_ss = new (std::nothrow) text_slideshow{};
+	if (!text_ss)
+		return NULL;
 
 	text_ss->source = source;
 
 	text_ss->manual = false;
 	text_ss->paused = false;
 	text_ss->stop = false;
+
+	pthread_mutex_init_value(&text_ss->mutex);
+	if (pthread_mutex_init(&text_ss->mutex, NULL) != 0) {
+		delete text_ss;
+		return NULL;
+	}
+
+	if (pthread_cond_init(&text_ss->dock_get_texts, NULL) != 0) {
+		pthread_mutex_destroy(&text_ss->mutex);
+		delete text_ss;
+		return NULL;
+	}
+
+	pthread_mutex_lock(&text_ss->mutex);
+	text_ss->dock_can_get_texts = false;
+	pthread_mutex_unlock(&text_ss->mutex);
+
+	pthread_mutex_init_value(&text_ss->out_of_date_size_mutex);
+	if (pthread_mutex_init(&text_ss->out_of_date_size_mutex, NULL) != 0) {
+		pthread_cond_destroy(&text_ss->dock_get_texts);
+		pthread_mutex_destroy(&text_ss->mutex);
+		delete text_ss;
+		return NULL;
+	}
 
 	text_ss->play_pause_hotkey = obs_hotkey_register_source(
 		source, "SlideShow.PlayPause",
@@ -321,31 +355,6 @@ void *text_ss_create(obs_data_t *settings, obs_source_t *source)
 			 text_ss);
 	proc_handler_add(handler, "void dock_transition(int index)",
 			 dock_transition, text_ss);
-
-	pthread_mutex_init_value(&text_ss->mutex);
-	if (pthread_mutex_init(&text_ss->mutex, NULL) != 0) {
-		text_ss_destroy(text_ss);
-		return NULL;
-	}
-
-	if (pthread_cond_init(&text_ss->dock_get_texts, NULL) != 0) {
-		text_ss_destroy(text_ss);
-		return NULL;
-	}
-
-	pthread_mutex_lock(&text_ss->mutex);
-	text_ss->dock_can_get_texts = false;
-	pthread_mutex_unlock(&text_ss->mutex);
-
-	pthread_mutex_init_value(&text_ss->out_of_date_size_mutex);
-	if (pthread_mutex_init(&text_ss->out_of_date_size_mutex, NULL) != 0) {
-		text_ss_destroy(text_ss);
-		return NULL;
-	}
-
-	pthread_mutex_lock(&text_ss->out_of_date_size_mutex);
-	text_ss->sources_out_of_date = new unordered_set<obs_source_t *>();
-	pthread_mutex_unlock(&text_ss->out_of_date_size_mutex);
 
 	text_ss->settings = settings;
 
@@ -412,6 +421,9 @@ void text_ss_update(void *data, obs_data_t *settings,
 	pthread_mutex_lock(&text_ss->mutex);
 	text_ss->dock_can_get_texts = false;
 	pthread_mutex_unlock(&text_ss->mutex);
+	pthread_mutex_lock(&text_ss->out_of_date_size_mutex);
+	text_ss->sources_out_of_date.clear();
+	pthread_mutex_unlock(&text_ss->out_of_date_size_mutex);
 
 	/* ------------------------------------- */
 	/* get settings data */
@@ -445,7 +457,7 @@ void text_ss_update(void *data, obs_data_t *settings,
 	text_ss->loop = obs_data_get_bool(settings, S_LOOP);
 	text_ss->hide = obs_data_get_bool(settings, S_HIDE);
 
-	if (!text_ss->tr_name || strcmp(tr_name, text_ss->tr_name) != 0)
+	if (text_ss->tr_name.empty() || text_ss->tr_name != tr_name)
 		new_tr = obs_source_create_private(tr_name, NULL, NULL);
 
 	new_duration = (uint32_t)obs_data_get_int(settings, S_SLIDE_TIME);
@@ -464,10 +476,6 @@ void text_ss_update(void *data, obs_data_t *settings,
 
 		text_array = obs_data_get_array(settings, S_TEXTS);
 		text_count = obs_data_array_count(text_array);
-
-		if (text_count > 0) {
-			text_ss->sources_out_of_date->clear();
-		}
 
 		for (size_t i = 0; i < text_count; i++) {
 			obs_data_t *item = obs_data_array_item(text_array, i);
@@ -590,8 +598,10 @@ void text_ss_update(void *data, obs_data_t *settings,
 	/* ------------------------------------- */
 	/* clean up and restart transition */
 
-	if (old_tr)
+	if (old_tr) {
+		obs_source_remove_active_child(text_ss->source, old_tr);
 		obs_source_release(old_tr);
+	}
 	free_text_srcs(&old_text_srcs.da);
 
 	/* ------------------------- */
@@ -644,6 +654,12 @@ void text_ss_update(void *data, obs_data_t *settings,
 
 	/* ------------------------- */
 
+	if (!text_ss->transition) {
+		blog(LOG_ERROR, "Failed to create transition source '%s'",
+		     tr_name);
+		return;
+	}
+
 	text_ss->cx = cx;
 	text_ss->cy = cy;
 	text_ss->cur_item = 0;
@@ -695,11 +711,11 @@ void text_ss_deactivate(void *data)
 
 static obs_source_t *get_transition(struct text_slideshow *text_ss)
 {
-	obs_source_t *tr;
+	obs_source_t *tr = NULL;
 
 	pthread_mutex_lock(&text_ss->mutex);
-	tr = text_ss->transition;
-	obs_source_get_ref(tr);
+	if (text_ss->transition)
+		tr = obs_source_get_ref(text_ss->transition);
 	pthread_mutex_unlock(&text_ss->mutex);
 
 	return tr;
@@ -714,13 +730,13 @@ static void text_ss_update_size(struct text_slideshow *text_ss)
 	// issue by retrieving the dimensions of the text source
 	// during a subsequent video render call for the text slideshow
 
-	if (text_ss->sources_out_of_date->size() > 0) {
-		pthread_mutex_lock(&text_ss->out_of_date_size_mutex);
+	pthread_mutex_lock(&text_ss->out_of_date_size_mutex);
+	if (!text_ss->sources_out_of_date.empty()) {
 		uint32_t max_x = 0;
 		uint32_t max_y = 0;
 
-		auto iter = text_ss->sources_out_of_date->begin();
-		while (iter != text_ss->sources_out_of_date->end()) {
+		auto iter = text_ss->sources_out_of_date.begin();
+		while (iter != text_ss->sources_out_of_date.end()) {
 			obs_source_t *source = *iter;
 
 			uint32_t new_x = obs_source_get_width(source);
@@ -745,7 +761,7 @@ static void text_ss_update_size(struct text_slideshow *text_ss)
 				max_y = new_y;
 			}
 
-			iter = text_ss->sources_out_of_date->erase(iter);
+			iter = text_ss->sources_out_of_date.erase(iter);
 		}
 
 		if (max_x > text_ss->cx) {
@@ -756,8 +772,8 @@ static void text_ss_update_size(struct text_slideshow *text_ss)
 			text_ss->cy = max_y;
 		}
 
-		pthread_mutex_unlock(&text_ss->out_of_date_size_mutex);
 	}
+	pthread_mutex_unlock(&text_ss->out_of_date_size_mutex);
 }
 
 void text_ss_video_render(void *data, gs_effect_t *effect)
@@ -783,8 +799,9 @@ void text_ss_video_tick(void *data, float seconds)
 
 	if (text_ss->restart_on_activate && text_ss->use_cut) {
 		text_ss->elapsed = 0.0f;
-		text_ss->cur_item =
-			text_ss->randomize ? random_text_src(text_ss) : 0;
+		text_ss->cur_item = text_ss->randomize && text_ss->text_srcs.num
+					    ? random_text_src(text_ss)
+					    : 0;
 		do_transition(text_ss, false);
 		text_ss->restart_on_activate = false;
 		text_ss->use_cut = false;
@@ -806,6 +823,7 @@ void text_ss_video_tick(void *data, float seconds)
 			obs_source_release(active_transition_source);
 			do_transition(text_ss, true);
 		}
+		return;
 	}
 
 	/* ----------------------------------------------------- */
@@ -866,9 +884,7 @@ text_ss_audio_render_(obs_source_t *transition, uint64_t *ts_out,
 			float *out = audio_output->output[mix].data[ch];
 			float *in = child_audio.output[mix].data[ch];
 
-			memcpy(out, in,
-			       AUDIO_OUTPUT_FRAMES * MAX_AUDIO_CHANNELS *
-				       sizeof(float));
+			memcpy(out, in, AUDIO_OUTPUT_FRAMES * sizeof(float));
 		}
 	}
 
@@ -1116,7 +1132,7 @@ void text_ss_next_slide(void *data)
 {
 	struct text_slideshow *text_ss = (text_slideshow *)data;
 
-	if (!text_ss->text_srcs.num ||
+	if (!text_ss->transition || !text_ss->text_srcs.num ||
 	    obs_transition_get_time(text_ss->transition) < 1.0f)
 		return;
 
@@ -1130,7 +1146,7 @@ void text_ss_previous_slide(void *data)
 {
 	struct text_slideshow *text_ss = (text_slideshow *)data;
 
-	if (!text_ss->text_srcs.num ||
+	if (!text_ss->transition || !text_ss->text_srcs.num ||
 	    obs_transition_get_time(text_ss->transition) < 1.0f)
 		return;
 
@@ -1144,11 +1160,9 @@ void text_ss_previous_slide(void *data)
 
 bool text_ss_reload(void *param, obs_source_t *source)
 {
-	UNUSED_PARAMETER(param);
-
 	const char *id = obs_source_get_id(source);
 
-	if (strcmp(id, (const char *)param) == 0) {
+	if (id && param && strcmp(id, (const char *)param) == 0) {
 		obs_data_t *settings = obs_source_get_settings(source);
 		obs_source_update(source, settings);
 		obs_data_release(settings);

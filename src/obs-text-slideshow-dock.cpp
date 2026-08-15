@@ -17,9 +17,21 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 */
 
 #include "obs-text-slideshow-dock.h"
+#include <QMetaObject>
 #include <unordered_set>
 
 using std::unordered_set;
+
+static constexpr const char *SOURCE_SIGNALS[] = {
+	"source_create", "source_destroy", "source_remove", "source_rename",
+	"source_save"};
+
+static void releaseSources(vector<obs_source_t *> &sources)
+{
+	for (obs_source_t *source : sources)
+		obs_source_release(source);
+	sources.clear();
+}
 
 struct found_text_slideshows {
 	vector<obs_source_t *> *ordered_slideshows;
@@ -55,13 +67,17 @@ static bool findTextSlideshowSources(obs_scene_t *scene, obs_sceneitem_t *item,
 			if (found_text_slideshows->found_slideshows.find(
 				    source) ==
 			    found_text_slideshows->found_slideshows.end()) {
-				found_text_slideshows->ordered_slideshows
-					->insert(found_text_slideshows
-							 ->ordered_slideshows
-							 ->begin(),
-						 source);
-				found_text_slideshows->found_slideshows.insert(
-					source);
+				obs_source_t *retained_source =
+					obs_source_get_ref(source);
+				if (retained_source) {
+					found_text_slideshows->ordered_slideshows
+						->insert(found_text_slideshows
+								 ->ordered_slideshows
+								 ->begin(),
+							 retained_source);
+					found_text_slideshows->found_slideshows
+						.insert(source);
+				}
 			}
 		} else if (strcmp(id, "scene") == 0) {
 			obs_scene_t *nested_scene =
@@ -125,12 +141,23 @@ void TextSlideshowDock::setActiveSource(int index, QComboBox *sourceBox,
 					vector<obs_source_t *> &text_slideshows,
 					struct slideshow_t *active_slideshow)
 {
+	obs_source_t *source = NULL;
+
 	if (index >= 0 && (size_t)index < text_slideshows.size()) {
-		active_slideshow->source = text_slideshows[index];
+		source = text_slideshows[index];
+		if (source != active_slideshow->source)
+			obs_source_get_ref(source);
+	}
+
+	if (source != active_slideshow->source) {
+		obs_source_release(active_slideshow->source);
+		active_slideshow->source = source;
+	}
+
+	if (source) {
 		active_slideshow->index = index;
 		sourceBox->setCurrentIndex(index);
 	} else {
-		active_slideshow->source = NULL;
 		active_slideshow->index = -1;
 	}
 }
@@ -144,7 +171,8 @@ void TextSlideshowDock::chooseNewActiveSource(
 				text_slideshows, active_slideshow);
 
 	} else {
-		active_slideshow->source = NULL;
+		setActiveSource(-1, sourceBox, text_slideshows,
+				active_slideshow);
 		// Find first that is not hidden
 		for (unsigned int i = 0;
 		     i < text_slideshows.size() && !active_slideshow->source;
@@ -176,14 +204,16 @@ void TextSlideshowDock::updateSources(obs_source_t *scene_source,
 	}
 
 	sourceBox->clear();
-	text_slideshows.clear();
+	releaseSources(text_slideshows);
 
 	struct found_text_slideshows found_text_slideshows;
 	found_text_slideshows.ordered_slideshows = &text_slideshows;
 
 	scene = obs_scene_from_source(scene_source);
-	obs_scene_enum_items(scene, findTextSlideshowSources,
-			     &found_text_slideshows);
+	if (scene) {
+		obs_scene_enum_items(scene, findTextSlideshowSources,
+				     &found_text_slideshows);
+	}
 
 	active_slideshow->index = -1;
 
@@ -202,20 +232,27 @@ void TextSlideshowDock::updateSources(obs_source_t *scene_source,
 }
 
 void TextSlideshowDock::updateTexts(QListWidget *textList,
-				    vector<const char *> &texts,
+				    vector<std::string> &texts,
 				    struct slideshow_t *active_slideshow)
 {
 	texts.clear();
+	textList->clear();
+
+	if (!active_slideshow->source)
+		return;
+
 	proc_handler_t *handler =
 		obs_source_get_proc_handler(active_slideshow->source);
+	if (!handler)
+		return;
+
 	calldata_t cd = {0};
 	calldata_set_ptr(&cd, "texts", &texts);
 	proc_handler_call(handler, "get_texts", &cd);
 	calldata_free(&cd);
 
-	textList->clear();
 	for (unsigned int i = 0; i < texts.size(); i++) {
-		textList->addItem(texts[i]);
+		textList->addItem(texts[i].c_str());
 	}
 }
 
@@ -226,6 +263,9 @@ void TextSlideshowDock::refreshPreview()
 		      &preview_active_slideshow);
 
 	if (preview_text_slideshows.size() == 0) {
+		setActiveSource(-1, ui->previewSourceBox,
+				preview_text_slideshows,
+				&preview_active_slideshow);
 		ui->previewSourceBox->addItem(
 			"No Text Slide Show sources found on current scene");
 		ui->previewTextList->clear();
@@ -244,6 +284,9 @@ void TextSlideshowDock::refreshProgram()
 		      program_text_slideshows, &program_active_slideshow);
 
 	if (program_text_slideshows.size() == 0) {
+		setActiveSource(-1, ui->programSourceBox,
+				program_text_slideshows,
+				&program_active_slideshow);
 		ui->programSourceBox->addItem(
 			"No Text Slide Show sources found on current scene");
 		ui->programTextList->clear();
@@ -258,10 +301,15 @@ void TextSlideshowDock::refreshProgram()
 
 void TextSlideshowDock::previewTransition(QListWidgetItem *item)
 {
-	size_t index = ui->previewTextList->row(item);
+	const int row = ui->previewTextList->row(item);
+	if (row < 0 || !preview_active_slideshow.source)
+		return;
+	size_t index = (size_t)row;
 
 	proc_handler_t *handler =
 		obs_source_get_proc_handler(preview_active_slideshow.source);
+	if (!handler)
+		return;
 	calldata_t cd = {0};
 	calldata_set_int(&cd, "index", index);
 	proc_handler_call(handler, "dock_transition", &cd);
@@ -270,10 +318,15 @@ void TextSlideshowDock::previewTransition(QListWidgetItem *item)
 
 void TextSlideshowDock::programTransition(QListWidgetItem *item)
 {
-	size_t index = ui->programTextList->row(item);
+	const int row = ui->programTextList->row(item);
+	if (row < 0 || !program_active_slideshow.source)
+		return;
+	size_t index = (size_t)row;
 
 	proc_handler_t *handler =
 		obs_source_get_proc_handler(program_active_slideshow.source);
+	if (!handler)
+		return;
 	calldata_t cd = {0};
 	calldata_set_int(&cd, "index", index);
 	proc_handler_call(handler, "dock_transition", &cd);
@@ -285,8 +338,13 @@ static void callback(void *data, calldata_t *cd)
 	UNUSED_PARAMETER(cd);
 
 	TextSlideshowDock *dock = reinterpret_cast<TextSlideshowDock *>(data);
-	dock->refreshPreview();
-	dock->refreshProgram();
+	QMetaObject::invokeMethod(
+		dock,
+		[dock]() {
+			dock->refreshPreview();
+			dock->refreshProgram();
+		},
+		Qt::QueuedConnection);
 }
 
 TextSlideshowDock::TextSlideshowDock(QWidget *parent)
@@ -298,12 +356,9 @@ TextSlideshowDock::TextSlideshowDock(QWidget *parent)
 	program_active_slideshow.source = NULL;
 	program_active_slideshow.index = -1;
 
-	const char *source_signals[] = {"source_create", "source_destroy",
-					"source_rename", "source_save"};
-
 	signal_handler_t *obs_handler = obs_get_signal_handler();
-	for (int i = 0; i < 4; i++) {
-		signal_handler_connect(obs_handler, source_signals[i], callback,
+	for (const char *signal : SOURCE_SIGNALS) {
+		signal_handler_connect(obs_handler, signal, callback,
 				       this);
 	}
 
@@ -321,4 +376,18 @@ TextSlideshowDock::TextSlideshowDock(QWidget *parent)
 	hide();
 }
 
-TextSlideshowDock::~TextSlideshowDock() {}
+TextSlideshowDock::~TextSlideshowDock()
+{
+	obs_frontend_remove_event_callback(OBSFrontendEventWrapper, this);
+
+	signal_handler_t *obs_handler = obs_get_signal_handler();
+	for (const char *signal : SOURCE_SIGNALS)
+		signal_handler_disconnect(obs_handler, signal, callback, this);
+
+	setActiveSource(-1, ui->previewSourceBox, preview_text_slideshows,
+			&preview_active_slideshow);
+	setActiveSource(-1, ui->programSourceBox, program_text_slideshows,
+			&program_active_slideshow);
+	releaseSources(preview_text_slideshows);
+	releaseSources(program_text_slideshows);
+}

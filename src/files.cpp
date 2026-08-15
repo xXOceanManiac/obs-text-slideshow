@@ -16,7 +16,7 @@ void load_text_from_file(vector<char *> &texts, const char *file_path,
 
 	uint16_t header = 0;
 	size_t num_read = fread(&header, 1, 2, file);
-	if (num_read == 1 && (header == 0xFEFF || header == 0xFFFE)) {
+	if (num_read == 2 && (header == 0xFEFF || header == 0xFFFE)) {
 		blog(LOG_WARNING, "UTF-16 not supported for file %s",
 		     file_path);
 		fclose(file);
@@ -67,7 +67,7 @@ void load_text_from_file(vector<char *> &texts, const char *file_path,
 
 					char *new_first_ptr = (char *)brealloc(
 						(void *)texts[curr_index],
-						strlen(first));
+						strlen(first) + 1);
 
 					if (new_first_ptr == NULL) {
 						fclose(file);
@@ -106,7 +106,7 @@ void load_text_from_file(vector<char *> &texts, const char *file_path)
 
 	uint16_t header = 0;
 	size_t num_read = fread(&header, 1, 2, file);
-	if (num_read == 1 && (header == 0xFEFF || header == 0xFFFE)) {
+	if (num_read == 2 && (header == 0xFEFF || header == 0xFFFE)) {
 		blog(LOG_WARNING, "UTF-16 not supported for file %s",
 		     file_path);
 		fclose(file);

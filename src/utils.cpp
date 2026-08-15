@@ -18,7 +18,7 @@ unsigned char multichar_delim_strtok(char *str, const char *delim,
 	char *extended_delim = (char *)bzalloc(1 + delim_len + 1);
 	extended_delim[0] = '\n';
 #ifdef _WIN32
-	strncpy_s(extended_delim + 1, delim_len, delim, delim_len);
+	strncpy_s(extended_delim + 1, delim_len + 1, delim, delim_len);
 #else
 	memcpy(extended_delim + 1, delim, delim_len);
 #endif
@@ -34,7 +34,7 @@ unsigned char multichar_delim_strtok(char *str, const char *delim,
 		// what we want to check for
 		// \n*\n or \n*\r\n or \r\n*\n or \r\n*\r\n
 
-		if (ret + delim_len + 1 > str + len &&
+		if (ret + delim_len + 1 < str + len &&
 		    ret[delim_len + 1] == '\n') {
 			// '\n*\n' case
 			increment = delim_len + 2;

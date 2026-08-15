@@ -463,3 +463,8 @@ void load_text_gdiplus_slideshow()
 	obs_register_source(&info);
 	obs_frontend_add_event_callback(obs_frontend_event_wrapper, NULL);
 }
+
+void unload_text_gdiplus_slideshow()
+{
+	obs_frontend_remove_event_callback(obs_frontend_event_wrapper, NULL);
+}

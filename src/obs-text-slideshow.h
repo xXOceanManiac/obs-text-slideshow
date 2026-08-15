@@ -126,14 +126,14 @@ struct text_slideshow {
 	bool stop;
 	float slide_time;
 	uint32_t tr_speed;
-	const char *tr_name;
+	string tr_name;
 	obs_source_t *transition;
 
 	float elapsed;
 	size_t cur_item;
 
 	pthread_mutex_t out_of_date_size_mutex;
-	unordered_set<obs_source_t *> *sources_out_of_date;
+	unordered_set<obs_source_t *> sources_out_of_date;
 	uint32_t cx;
 	uint32_t cy;
 
