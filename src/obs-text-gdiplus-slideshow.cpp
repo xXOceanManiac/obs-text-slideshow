@@ -18,6 +18,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
+#include <algorithm>
 #include <cmath>
 #include "obs-text-slideshow.h"
 #include "overlay-render.h"
@@ -216,7 +217,12 @@ static obs_source_t *create_gdiplus_overlay_text(
 	obs_data_set_bool(settings, S_OUTLINE, true);
 	obs_data_set_uint32(settings, S_OUTLINE_COLOR, 0x000000);
 	obs_data_set_uint32(settings, S_OUTLINE_OPACITY, 72);
-	obs_data_set_uint32(settings, S_OUTLINE_SIZE, 2);
+	const long outline_size = std::clamp(
+		std::lround(item.font_size * overlay_style::TEXT_OUTLINE_SCALE),
+		overlay_style::MIN_TEXT_OUTLINE_SIZE,
+		overlay_style::MAX_TEXT_OUTLINE_SIZE);
+	obs_data_set_uint32(settings, S_OUTLINE_SIZE,
+			    static_cast<uint32_t>(outline_size));
 	obs_data_set_bool(settings, S_USE_FILE, false);
 	obs_data_set_bool(settings, S_CHATLOG_MODE, false);
 	obs_data_set_bool(settings, S_EXTENTS, false);

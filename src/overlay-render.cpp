@@ -5,7 +5,6 @@
 #include <graphics/vec4.h>
 #include <util/platform.h>
 #include <algorithm>
-#include <array>
 #include <cmath>
 
 namespace {
@@ -89,11 +88,9 @@ void renderHymnBanner(const OverlayLayout &layout)
 		fade / static_cast<float>(overlay_style::HYMN_FADE_STEPS);
 	for (size_t step = 0; step < overlay_style::HYMN_FADE_STEPS;
 	     ++step) {
-		const float opacity = overlay_style::HYMN_BANNER_OPACITY *
-				      static_cast<float>(step + 1) /
-				      static_cast<float>(
-					      overlay_style::HYMN_FADE_STEPS);
 		const float left_step = left + step_width * static_cast<float>(step);
+		const float opacity =
+			overlay_hymn_opacity_at(layout, left_step);
 		drawRectangle(left_step, top, left_step + step_width, bottom,
 			      opacity);
 		const float right_step =
@@ -116,29 +113,19 @@ void renderLowerThirdBanner(const OverlayLayout &layout)
 	};
 	drawPolygon(body, 4, overlay_style::LOWER_THIRD_BANNER_OPACITY);
 
-	constexpr std::array<float, overlay_style::LOWER_THIRD_FACET_COUNT>
-		facet_opacity = {0.24f, 0.17f, 0.11f, 0.06f};
-	constexpr std::array<float, overlay_style::LOWER_THIRD_FACET_COUNT>
-		top_offset = {-0.012f, 0.010f, 0.030f, 0.048f};
-	constexpr std::array<float, overlay_style::LOWER_THIRD_FACET_COUNT>
-		bottom_offset = {-0.010f, 0.004f, 0.015f, 0.025f};
-	constexpr float facet_top_width = 0.032f;
-	constexpr float facet_bottom_width = 0.020f;
 	const float width = layout.banner.width;
-
-	for (size_t facet = 0;
-	     facet < overlay_style::LOWER_THIRD_FACET_COUNT; ++facet) {
-		const float inner_top =
-			layout.transition_top_x + width * top_offset[facet];
-		const float inner_bottom =
-			layout.transition_bottom_x + width * bottom_offset[facet];
+	for (const auto &facet : overlay_style::LOWER_THIRD_FACETS) {
+		const float middle =
+			top + layout.banner.height * facet.middle_y;
 		const OverlayPoint points[] = {
-			{inner_top, top},
-			{inner_top + width * facet_top_width, top},
-			{inner_bottom + width * facet_bottom_width, bottom},
-			{inner_bottom, bottom},
+			{left + width * facet.top_left, top},
+			{left + width * facet.top_right, top},
+			{left + width * facet.middle_right, middle},
+			{left + width * facet.bottom_right, bottom},
+			{left + width * facet.bottom_left, bottom},
+			{left + width * facet.middle_left, middle},
 		};
-		drawPolygon(points, 4, facet_opacity[facet]);
+		drawPolygon(points, 6, facet.opacity);
 	}
 }
 

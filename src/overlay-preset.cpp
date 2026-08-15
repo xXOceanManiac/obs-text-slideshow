@@ -74,10 +74,11 @@ bool isAttribution(const std::string &line)
 	       value.rfind("\xE2\x80\x94", 0) == 0;
 }
 
-size_t estimatedCharacters(const OverlayRect &rect, float font_size)
+size_t estimatedCharacters(const OverlayRect &rect, float font_size,
+			   float width_estimate)
 {
 	const float character_width =
-		std::max(1.0f, font_size * overlay_style::FONT_WIDTH_ESTIMATE);
+		std::max(1.0f, font_size * width_estimate);
 	const float estimate = std::floor(rect.width / character_width);
 	return static_cast<size_t>(clampf(estimate, 8.0f, 160.0f));
 }
@@ -135,21 +136,26 @@ std::vector<std::string> wrapText(const std::string &text,
 void appendFlowItems(std::vector<OverlayTextItem> &items,
 		     const std::string &text, OverlayTextRole role,
 		     OverlayTextAlignment alignment, const OverlayRect &bounds,
-		     float base_font_size, size_t minimum_slots)
+		     float base_font_size, size_t minimum_slots,
+		     float width_estimate, float line_spacing)
 {
 	const std::vector<std::string> lines = wrapText(
-		text, estimatedCharacters(bounds, base_font_size));
+		text, estimatedCharacters(bounds, base_font_size,
+					  width_estimate));
 	if (lines.empty())
 		return;
 
-	const size_t slot_count = std::max(minimum_slots, lines.size());
-	const float line_height = bounds.height / static_cast<float>(slot_count);
-	const float content_height = line_height * static_cast<float>(lines.size());
+	const size_t fit_count = std::max(minimum_slots, lines.size());
+	const float available_font = bounds.height /
+		(static_cast<float>(fit_count) * line_spacing);
+	float font_size = std::min(base_font_size, available_font);
+	if (available_font >= overlay_style::MIN_FONT_SIZE)
+		font_size = std::max(font_size, overlay_style::MIN_FONT_SIZE);
+	font_size = std::max(1.0f, font_size);
+	const float line_height = font_size * line_spacing;
+	const float content_height =
+		line_height * static_cast<float>(lines.size());
 	const float start_y = bounds.y + (bounds.height - content_height) * 0.5f;
-	const float font_size = std::max(
-		overlay_style::MIN_FONT_SIZE,
-		std::min(base_font_size,
-			 line_height * overlay_style::FONT_TO_LINE_HEIGHT));
 
 	for (size_t index = 0; index < lines.size(); ++index) {
 		if (lines[index].empty())
@@ -273,8 +279,10 @@ OverlayLayout overlay_calculate_layout(OverlayPreset preset,
 		width * overlay_style::LOWER_THIRD_TRANSITION_BOTTOM;
 	const float safe_left =
 		width * overlay_style::LOWER_THIRD_TEXT_LEFT;
-	const float safe_right =
-		width * overlay_style::LOWER_THIRD_TEXT_RIGHT;
+	const float safe_right = width *
+		(preset == OverlayPreset::Quote
+			 ? overlay_style::QUOTE_TEXT_RIGHT
+			 : overlay_style::SPEAKER_TEXT_RIGHT);
 	const float safe_top = layout.banner.y +
 		banner_height * overlay_style::LOWER_THIRD_TEXT_TOP_PADDING;
 	const float safe_bottom = height -
@@ -286,22 +294,22 @@ OverlayLayout overlay_calculate_layout(OverlayPreset preset,
 	if (preset == OverlayPreset::Speaker) {
 		layout.primary_text = makeRect(
 			layout.text_safe.x, layout.text_safe.y,
-			layout.text_safe.width, layout.text_safe.height * 0.38f,
+			layout.text_safe.width, layout.text_safe.height * 0.32f,
 			canvas);
 		layout.secondary_text = makeRect(
 			layout.text_safe.x,
-			layout.text_safe.y + layout.text_safe.height * 0.47f,
-			layout.text_safe.width, layout.text_safe.height * 0.45f,
+			layout.text_safe.y + layout.text_safe.height * 0.40f,
+			layout.text_safe.width, layout.text_safe.height * 0.48f,
 			canvas);
 	} else {
 		layout.primary_text = makeRect(
 			layout.text_safe.x, layout.text_safe.y,
-			layout.text_safe.width, layout.text_safe.height * 0.62f,
+			layout.text_safe.width, layout.text_safe.height * 0.72f,
 			canvas);
 		layout.secondary_text = makeRect(
 			layout.text_safe.x,
-			layout.text_safe.y + layout.text_safe.height * 0.70f,
-			layout.text_safe.width, layout.text_safe.height * 0.25f,
+			layout.text_safe.y + layout.text_safe.height * 0.78f,
+			layout.text_safe.width, layout.text_safe.height * 0.18f,
 			canvas);
 	}
 
@@ -315,6 +323,26 @@ bool overlay_rect_inside_canvas(const OverlayRect &rect, OverlayCanvas canvas)
 	       rect.width >= -epsilon && rect.height >= -epsilon &&
 	       rect.x + rect.width <= static_cast<float>(canvas.width) + epsilon &&
 	       rect.y + rect.height <= static_cast<float>(canvas.height) + epsilon;
+}
+
+float overlay_hymn_opacity_at(const OverlayLayout &layout, float canvas_x)
+{
+	if (layout.preset != OverlayPreset::HymnLyrics ||
+	    layout.side_fade_width <= 0.0f)
+		return 0.0f;
+
+	const float left = layout.banner.x;
+	const float right = layout.banner.x + layout.banner.width;
+	if (canvas_x <= left || canvas_x >= right)
+		return 0.0f;
+
+	const float edge_distance =
+		std::min(canvas_x - left, right - canvas_x);
+	const float progress =
+		clampf(edge_distance / layout.side_fade_width, 0.0f, 1.0f);
+	const float smooth_progress =
+		progress * progress * (3.0f - 2.0f * progress);
+	return overlay_style::HYMN_BANNER_OPACITY * smooth_progress;
 }
 
 OverlayContent overlay_interpret_content(OverlayPreset preset,
@@ -366,7 +394,9 @@ overlay_build_text_items(OverlayPreset preset, const OverlayContent &content,
 	if (preset == OverlayPreset::HymnLyrics) {
 		appendFlowItems(items, content.primary, OverlayTextRole::Lyrics,
 				OverlayTextAlignment::Center, layout.primary_text,
-				canvas_height * overlay_style::HYMN_FONT_SCALE, 2);
+				canvas_height * overlay_style::HYMN_FONT_SCALE, 2,
+				overlay_style::HYMN_FONT_WIDTH_ESTIMATE,
+				overlay_style::HYMN_LINE_SPACING);
 	} else if (preset == OverlayPreset::Speaker) {
 		OverlayRect primary = layout.primary_text;
 		if (content.secondary.empty())
@@ -375,14 +405,16 @@ overlay_build_text_items(OverlayPreset preset, const OverlayContent &content,
 				OverlayTextAlignment::Left, primary,
 				canvas_height *
 					overlay_style::SPEAKER_NAME_FONT_SCALE,
-				1);
+				1, overlay_style::SPEAKER_FONT_WIDTH_ESTIMATE,
+				overlay_style::LOWER_THIRD_LINE_SPACING);
 		appendFlowItems(items, content.secondary,
 				OverlayTextRole::Secondary,
 				OverlayTextAlignment::Left,
 				layout.secondary_text,
 				canvas_height *
 					overlay_style::SPEAKER_DETAIL_FONT_SCALE,
-				1);
+				1, overlay_style::SPEAKER_FONT_WIDTH_ESTIMATE,
+				overlay_style::LOWER_THIRD_LINE_SPACING);
 	} else if (preset == OverlayPreset::Quote) {
 		OverlayRect primary = layout.primary_text;
 		if (content.secondary.empty())
@@ -391,14 +423,16 @@ overlay_build_text_items(OverlayPreset preset, const OverlayContent &content,
 				OverlayTextAlignment::Left, primary,
 				canvas_height *
 					overlay_style::QUOTE_TEXT_FONT_SCALE,
-				1);
+				1, overlay_style::QUOTE_FONT_WIDTH_ESTIMATE,
+				overlay_style::LOWER_THIRD_LINE_SPACING);
 		appendFlowItems(items, content.secondary,
 				OverlayTextRole::Secondary,
 				OverlayTextAlignment::Left,
 				layout.secondary_text,
 				canvas_height * overlay_style::
 					QUOTE_ATTRIBUTION_FONT_SCALE,
-				1);
+				1, overlay_style::QUOTE_FONT_WIDTH_ESTIMATE,
+				overlay_style::LOWER_THIRD_LINE_SPACING);
 	}
 
 	return items;

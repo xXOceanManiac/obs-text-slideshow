@@ -5,6 +5,7 @@
 
 #include <obs-module.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <cmath>
@@ -46,6 +47,32 @@ bool textsEqual(const std::vector<char *> &actual,
 bool nearlyEqual(float actual, float expected, float epsilon = 0.01f)
 {
 	return std::fabs(actual - expected) <= epsilon;
+}
+
+bool rectInsideRect(const OverlayRect &inner, const OverlayRect &outer)
+{
+	const float epsilon = 0.01f;
+	return inner.x >= outer.x - epsilon && inner.y >= outer.y - epsilon &&
+	       inner.x + inner.width <= outer.x + outer.width + epsilon &&
+	       inner.y + inner.height <= outer.y + outer.height + epsilon;
+}
+
+size_t countTextRole(const std::vector<OverlayTextItem> &items,
+		     OverlayTextRole role)
+{
+	return static_cast<size_t>(std::count_if(
+		items.begin(), items.end(),
+		[role](const OverlayTextItem &item) { return item.role == role; }));
+}
+
+float firstFontForRole(const std::vector<OverlayTextItem> &items,
+		       OverlayTextRole role)
+{
+	for (const OverlayTextItem &item : items) {
+		if (item.role == role)
+			return item.font_size;
+	}
+	return -1.0f;
 }
 
 std::filesystem::path writeFixture(const char *name, const std::string &data)
@@ -320,6 +347,27 @@ void testOverlayLayouts()
 						    static_cast<float>(canvas.height);
 				check(share >= 0.25f && share <= 0.30f,
 				      "hymn banner uses the lower 25-30 percent");
+				check(nearlyEqual(
+					      layout.side_fade_width,
+					      canvas.width *
+						      overlay_style::HYMN_SIDE_FADE_WIDTH),
+				      "hymn fade uses the shared normalized width");
+				const float left = layout.banner.x;
+				const float right = left + layout.banner.width;
+				check(nearlyEqual(
+					      overlay_hymn_opacity_at(layout, left),
+					      0.0f),
+				      "hymn banner is fully transparent at its left edge");
+				check(nearlyEqual(
+					      overlay_hymn_opacity_at(layout, right),
+					      0.0f),
+				      "hymn banner is fully transparent at its right edge");
+				check(nearlyEqual(
+					      overlay_hymn_opacity_at(
+						      layout,
+						      left + layout.banner.width * 0.5f),
+					      overlay_style::HYMN_BANNER_OPACITY),
+				      "hymn banner retains stable central opacity");
 			} else {
 				check(nearlyEqual(layout.transition_top_x,
 						  canvas.width * 0.45f),
@@ -330,6 +378,11 @@ void testOverlayLayouts()
 				check(layout.text_safe.x + layout.text_safe.width <=
 					      layout.transition_top_x,
 				      "text-safe region ends before the transition");
+				check(nearlyEqual(
+					      layout.text_safe.x,
+					      canvas.width *
+						      overlay_style::LOWER_THIRD_TEXT_LEFT),
+				      "lower-third text uses the normalized left inset");
 			}
 
 			const OverlayContent content =
@@ -349,9 +402,110 @@ void testOverlayLayouts()
 						      layout.transition_top_x,
 					      "text item does not enter the transition");
 				}
+				check(rectInsideRect(item.bounds,
+						     preset == OverlayPreset::HymnLyrics
+							     ? layout.text_safe
+							     : item.role ==
+								       OverlayTextRole::Secondary
+								     ? layout.secondary_text
+								     : layout.primary_text),
+				      "text item remains inside its assigned safe region");
 			}
 		}
 	}
+}
+
+void testOverlayTypographyScales()
+{
+	const OverlayCanvas canvases[] = {
+		{1280, 720},
+		{1920, 1080},
+		{2560, 1440},
+		{1024, 768},
+	};
+	for (OverlayCanvas canvas : canvases) {
+		const float height = static_cast<float>(canvas.height);
+		OverlayLayout layout = overlay_calculate_layout(
+			OverlayPreset::HymnLyrics, canvas);
+		auto items = overlay_build_text_items(
+			OverlayPreset::HymnLyrics,
+			{"First lyric line\nSecond lyric line", {}}, layout);
+		check(countTextRole(items, OverlayTextRole::Lyrics) == 2,
+		      "normal hymn lyrics retain two intentional lines");
+		check(nearlyEqual(firstFontForRole(items, OverlayTextRole::Lyrics),
+				  height * overlay_style::HYMN_FONT_SCALE),
+		      "two-line hymn typography follows the canvas scale");
+
+		layout = overlay_calculate_layout(OverlayPreset::Speaker, canvas);
+		items = overlay_build_text_items(
+			OverlayPreset::Speaker,
+			{"Alex Example", "Meeting Speaker"}, layout);
+		check(nearlyEqual(firstFontForRole(items, OverlayTextRole::Primary),
+				  height *
+					  overlay_style::SPEAKER_NAME_FONT_SCALE),
+		      "speaker-name typography follows the canvas scale");
+		check(nearlyEqual(firstFontForRole(items, OverlayTextRole::Secondary),
+				  height * overlay_style::
+					  SPEAKER_DETAIL_FONT_SCALE),
+		      "speaker-detail typography follows the canvas scale");
+
+		layout = overlay_calculate_layout(OverlayPreset::Quote, canvas);
+		items = overlay_build_text_items(
+			OverlayPreset::Quote,
+			{"Faith carries us.", "\xE2\x80\x94 Author"}, layout);
+		check(nearlyEqual(firstFontForRole(items, OverlayTextRole::Primary),
+				  height * overlay_style::QUOTE_TEXT_FONT_SCALE),
+		      "quote typography follows the canvas scale");
+		check(nearlyEqual(firstFontForRole(items, OverlayTextRole::Secondary),
+				  height * overlay_style::
+					  QUOTE_ATTRIBUTION_FONT_SCALE),
+		      "quote-attribution typography follows the canvas scale");
+	}
+
+	check(overlay_style::BANNER_RED == 6 &&
+		      overlay_style::BANNER_GREEN == 40 &&
+		      overlay_style::BANNER_BLUE == 70,
+	      "modern banners use the shared #062846 navy palette");
+	check(overlay_style::HYMN_BANNER_OPACITY >= 0.84f &&
+		      overlay_style::HYMN_BANNER_OPACITY <= 0.88f &&
+		      overlay_style::LOWER_THIRD_BANNER_OPACITY >= 0.84f &&
+		      overlay_style::LOWER_THIRD_BANNER_OPACITY <= 0.88f,
+	      "stable modern banner opacity remains in the SDR target range");
+	for (size_t index = 1;
+	     index < overlay_style::LOWER_THIRD_FACETS.size(); ++index) {
+		check(overlay_style::LOWER_THIRD_FACETS[index - 1].opacity >
+			      overlay_style::LOWER_THIRD_FACETS[index].opacity,
+		      "lower-third facet alpha decreases toward transparency");
+	}
+}
+
+void testRuntimeQuoteWrapping()
+{
+	const std::string sample =
+		"\xE2\x80\x9C"
+		"Faith is not to have a perfect knowledge of things;\n"
+		"therefore if ye have faith ye hope for things which are not seen, which are true.\n"
+		"\xE2\x80\x94 Alma 32:21";
+	const OverlayContent content =
+		overlay_interpret_content(OverlayPreset::Quote, sample);
+	check(content.secondary == "\xE2\x80\x94 Alma 32:21",
+	      "runtime quote sample retains its detected attribution");
+	const OverlayLayout layout = overlay_calculate_layout(
+		OverlayPreset::Quote, {1920, 1080});
+	const auto items =
+		overlay_build_text_items(OverlayPreset::Quote, content, layout);
+	check(countTextRole(items, OverlayTextRole::Primary) == 4,
+	      "runtime quote wraps into four readable quotation lines");
+	check(countTextRole(items, OverlayTextRole::Secondary) == 1,
+	      "runtime quote keeps attribution on one line");
+	check(nearlyEqual(firstFontForRole(items, OverlayTextRole::Primary),
+			  48.0f),
+	      "runtime quote renders at the 1080p 48px target");
+	check(nearlyEqual(firstFontForRole(items, OverlayTextRole::Secondary),
+			  32.0f),
+	      "runtime attribution renders at the 1080p 32px target");
+	check(nearlyEqual(layout.text_safe.width / 1920.0f, 0.382f),
+	      "quote uses 38.2 percent of canvas width for text");
 }
 
 void testOverlayFallbackAndEmptySlides()
@@ -375,6 +529,16 @@ void testOverlayFallbackAndEmptySlides()
 			preset, empty, overlay_calculate_layout(preset, canvas));
 		check(items.empty(), "empty modern slides create no text items");
 	}
+
+	const OverlayLayout legacy =
+		overlay_calculate_layout(OverlayPreset::Legacy, canvas);
+	check(nearlyEqual(legacy.banner.width, 0.0f) &&
+		      nearlyEqual(legacy.banner.height, 0.0f),
+	      "legacy layout remains outside the modern overlay geometry");
+	check(overlay_build_text_items(OverlayPreset::Legacy, {"Legacy", {}},
+				       legacy)
+		      .empty(),
+	      "legacy text remains outside modern text composition");
 }
 
 } // namespace
@@ -390,6 +554,8 @@ int main()
 	testOverlayPresetCompatibility();
 	testOverlayContentInterpretation();
 	testOverlayLayouts();
+	testOverlayTypographyScales();
+	testRuntimeQuoteWrapping();
 	testOverlayFallbackAndEmptySlides();
 
 	if (failures != 0) {
