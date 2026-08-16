@@ -82,8 +82,11 @@ std::string excerpt(const std::string &text)
 			++byte_offset;
 		++codepoints;
 	}
-	if (byte_offset < value.size())
-		return value.substr(0, byte_offset) + "\xE2\x80\xA6";
+	if (byte_offset < value.size()) {
+		std::string shortened = value.substr(0, byte_offset);
+		shortened.append("\xE2\x80\xA6");
+		return shortened;
+	}
 	return value;
 }
 
@@ -157,12 +160,16 @@ OverlayParsedCue overlay_parse_cue(const std::string &raw_text,
 			const std::string invalid_name = directive_value.empty()
 				? "missing"
 				: directive_value;
-			cue.dock_label = "Invalid preset \xE2\x80\x94 " +
-					 invalid_name;
-			cue.warning = directive_value.empty()
-				? "Invalid @preset directive: missing preset name"
-				: "Invalid @preset directive preset name: " +
-					  directive_value;
+			cue.dock_label = "Invalid preset \xE2\x80\x94 ";
+			cue.dock_label.append(invalid_name);
+			if (directive_value.empty()) {
+				cue.warning =
+					"Invalid @preset directive: missing preset name";
+			} else {
+				cue.warning =
+					"Invalid @preset directive preset name: ";
+				cue.warning.append(directive_value);
+			}
 			return cue;
 		}
 	}
@@ -172,14 +179,15 @@ OverlayParsedCue overlay_parse_cue(const std::string &raw_text,
 			OverlayPreset::Speaker, cue.renderable_content);
 		cue.speaker_name = content.primary;
 		cue.speaker_detail = content.secondary;
-		cue.dock_label = "Speaker \xE2\x80\x94 " +
-				 excerpt(cue.speaker_name);
+		cue.dock_label = "Speaker \xE2\x80\x94 ";
+		cue.dock_label.append(excerpt(cue.speaker_name));
 	} else if (cue.effective_preset == OverlayPreset::Quote) {
 		const OverlayContent content = overlay_interpret_content(
 			OverlayPreset::Quote, cue.renderable_content);
 		cue.quote_text = content.primary;
 		cue.quote_attribution = content.secondary;
-		cue.dock_label = "Quote \xE2\x80\x94 " + excerpt(cue.quote_text);
+		cue.dock_label = "Quote \xE2\x80\x94 ";
+		cue.dock_label.append(excerpt(cue.quote_text));
 	} else if (cue.effective_preset == OverlayPreset::HymnLyrics) {
 		for (const std::string &line : splitLines(cue.renderable_content)) {
 			if (!trim(line).empty())
@@ -192,9 +200,9 @@ OverlayParsedCue overlay_parse_cue(const std::string &raw_text,
 			cue.dock_label =
 				"Hymn warning \xE2\x80\x94 split into two slides";
 		} else {
-			cue.dock_label = "Hymn \xE2\x80\x94 " +
-					 excerpt(firstVisibleLine(
-						 cue.renderable_content));
+			cue.dock_label = "Hymn \xE2\x80\x94 ";
+			cue.dock_label.append(
+				excerpt(firstVisibleLine(cue.renderable_content)));
 		}
 	} else if (cue.effective_preset == OverlayPreset::Clear) {
 		cue.clear = true;
@@ -211,4 +219,3 @@ bool overlay_cue_requires_full_canvas(const OverlayParsedCue &cue)
 {
 	return cue.effective_preset != OverlayPreset::Legacy;
 }
-
