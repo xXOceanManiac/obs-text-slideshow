@@ -210,6 +210,11 @@ require_contains(
 )
 require_contains(
   "${renderer}"
+  "info.audio_render = legacyBackgroundAudioRender;"
+  "the Legacy composite source lacks OBS 32's required audio callback"
+)
+require_contains(
+  "${renderer}"
   "return obs_source_get_width("
   "the Legacy wrapper can change the native source width"
 )

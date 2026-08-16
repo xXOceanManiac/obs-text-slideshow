@@ -342,6 +342,14 @@ void legacyBackgroundEnum(void *data, obs_source_enum_proc_t callback,
 	callback(background->owner, background->child, param);
 }
 
+bool legacyBackgroundAudioRender(void *, uint64_t *, obs_source_audio_mix *,
+				 uint32_t, size_t, size_t)
+{
+	/* Legacy text sources are video-only. Composite inputs still require an
+	 * audio callback in OBS 32, so explicitly report that there is no mix. */
+	return false;
+}
+
 } // namespace
 
 void overlay_register_state_source()
@@ -371,6 +379,7 @@ void overlay_register_state_source()
 	info.get_height = legacyBackgroundHeight;
 	info.update = legacyBackgroundUpdate;
 	info.video_render = legacyBackgroundRender;
+	info.audio_render = legacyBackgroundAudioRender;
 	info.enum_active_sources = legacyBackgroundEnum;
 	info.enum_all_sources = legacyBackgroundEnum;
 	obs_register_source(&info);
