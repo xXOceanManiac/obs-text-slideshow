@@ -11,20 +11,15 @@ namespace {
 
 constexpr char OVERLAY_STATE_SOURCE_ID[] =
 	"obs-text-slideshow-overlay-state";
-constexpr char LEGACY_BACKGROUND_SOURCE_ID[] =
-	"obs-text-slideshow-legacy-background";
 constexpr char S_STATE_PRESET[] = "preset";
 constexpr char S_STATE_WIDTH[] = "width";
 constexpr char S_STATE_HEIGHT[] = "height";
 constexpr char S_LEGACY_CHILD_POINTER[] = "legacy_child_pointer";
 
 struct OverlayStateSource {
-	OverlayLayout layout;
-};
-
-struct LegacyBackgroundSource {
 	obs_source_t *owner;
 	obs_source_t *child;
+	OverlayLayout layout;
 	LegacyBackgroundSettings background;
 };
 
@@ -216,8 +211,24 @@ const char *overlayStateName(void *)
 	return "Text Slideshow Overlay State";
 }
 
-void *overlayStateCreate(obs_data_t *settings, obs_source_t *)
+void *overlayStateCreate(obs_data_t *settings, obs_source_t *source)
 {
+	const auto pointer = static_cast<uintptr_t>(
+		obs_data_get_int(settings, S_LEGACY_CHILD_POINTER));
+	auto *child = reinterpret_cast<obs_source_t *>(pointer);
+	if (child) {
+		child = obs_source_get_ref(child);
+		if (!child)
+			return nullptr;
+		return new OverlayStateSource{
+			source,
+			child,
+			overlay_calculate_layout(OverlayPreset::Invalid, {0, 0}),
+			overlay_legacy_background_from_settings(
+				settings, OverlayPreset::Legacy),
+		};
+	}
+
 	const auto preset = static_cast<OverlayPreset>(
 		obs_data_get_int(settings, S_STATE_PRESET));
 	const OverlayCanvas canvas = {
@@ -225,29 +236,53 @@ void *overlayStateCreate(obs_data_t *settings, obs_source_t *)
 		static_cast<uint32_t>(obs_data_get_int(settings, S_STATE_HEIGHT)),
 	};
 	return new OverlayStateSource{
+		source,
+		nullptr,
 		overlay_calculate_layout(preset, canvas),
+		{},
 	};
 }
 
 void overlayStateDestroy(void *data)
 {
-	delete static_cast<OverlayStateSource *>(data);
+	auto *state = static_cast<OverlayStateSource *>(data);
+	if (state->child)
+		obs_source_release(state->child);
+	delete state;
 }
 
 uint32_t overlayStateWidth(void *data)
 {
-	return static_cast<OverlayStateSource *>(data)->layout.canvas.width;
+	auto *state = static_cast<OverlayStateSource *>(data);
+	return state->child ? obs_source_get_width(state->child)
+			    : state->layout.canvas.width;
 }
 
 uint32_t overlayStateHeight(void *data)
 {
-	return static_cast<OverlayStateSource *>(data)->layout.canvas.height;
+	auto *state = static_cast<OverlayStateSource *>(data);
+	return state->child ? obs_source_get_height(state->child)
+			    : state->layout.canvas.height;
 }
 
 void overlayStateRender(void *data, gs_effect_t *)
 {
-	overlay_render_banner(
-		static_cast<OverlayStateSource *>(data)->layout);
+	auto *state = static_cast<OverlayStateSource *>(data);
+	if (!state->child) {
+		overlay_render_banner(state->layout);
+		return;
+	}
+
+	const uint32_t width = obs_source_get_width(state->child);
+	const uint32_t height = obs_source_get_height(state->child);
+	const float opacity =
+		overlay_legacy_background_alpha(state->background);
+	if (width && height && opacity > 0.0f) {
+		drawRectangle(0.0f, 0.0f, static_cast<float>(width),
+			      static_cast<float>(height), opacity,
+			      state->background.color);
+	}
+	obs_source_video_render(state->child);
 }
 
 obs_source_t *createOverlayStateSource(OverlayPreset preset,
@@ -264,15 +299,12 @@ obs_source_t *createOverlayStateSource(OverlayPreset preset,
 	return source;
 }
 
-const char *legacyBackgroundName(void *)
+void overlayStateUpdate(void *data, obs_data_t *settings)
 {
-	return "Text Slideshow Legacy Background";
-}
-
-void legacyBackgroundUpdate(void *data, obs_data_t *settings)
-{
-	auto *background = static_cast<LegacyBackgroundSource *>(data);
-	background->background = overlay_legacy_background_from_settings(
+	auto *state = static_cast<OverlayStateSource *>(data);
+	if (!state->child)
+		return;
+	state->background = overlay_legacy_background_from_settings(
 		settings, OverlayPreset::Legacy);
 	obs_data_t *child_settings = obs_data_create();
 	obs_data_apply(child_settings, settings);
@@ -280,73 +312,20 @@ void legacyBackgroundUpdate(void *data, obs_data_t *settings)
 	 * is the single background authority while enabled, so prevent a second
 	 * background pass without changing the disabled legacy path. */
 	obs_data_set_int(child_settings, "bk_opacity", 0);
-	obs_source_update(background->child, child_settings);
+	obs_source_update(state->child, child_settings);
 	obs_data_release(child_settings);
 }
 
-void *legacyBackgroundCreate(obs_data_t *settings, obs_source_t *source)
+void overlayStateEnum(void *data, obs_source_enum_proc_t callback, void *param)
 {
-	const auto pointer = static_cast<uintptr_t>(
-		obs_data_get_int(settings, S_LEGACY_CHILD_POINTER));
-	auto *child = reinterpret_cast<obs_source_t *>(pointer);
-	child = obs_source_get_ref(child);
-	if (!child)
-		return nullptr;
-	auto *background = new LegacyBackgroundSource{
-		source,
-		child,
-		overlay_legacy_background_from_settings(settings,
-						OverlayPreset::Legacy),
-	};
-	return background;
+	auto *state = static_cast<OverlayStateSource *>(data);
+	if (state->child)
+		callback(state->owner, state->child, param);
 }
 
-void legacyBackgroundDestroy(void *data)
+bool overlayStateAudioRender(void *, uint64_t *, obs_source_audio_mix *,
+			     uint32_t, size_t, size_t)
 {
-	auto *background = static_cast<LegacyBackgroundSource *>(data);
-	obs_source_release(background->child);
-	delete background;
-}
-
-uint32_t legacyBackgroundWidth(void *data)
-{
-	return obs_source_get_width(
-		static_cast<LegacyBackgroundSource *>(data)->child);
-}
-
-uint32_t legacyBackgroundHeight(void *data)
-{
-	return obs_source_get_height(
-		static_cast<LegacyBackgroundSource *>(data)->child);
-}
-
-void legacyBackgroundRender(void *data, gs_effect_t *)
-{
-	auto *background = static_cast<LegacyBackgroundSource *>(data);
-	const uint32_t width = obs_source_get_width(background->child);
-	const uint32_t height = obs_source_get_height(background->child);
-	const float opacity =
-		overlay_legacy_background_alpha(background->background);
-	if (width && height && opacity > 0.0f) {
-		drawRectangle(0.0f, 0.0f, static_cast<float>(width),
-			      static_cast<float>(height), opacity,
-			      background->background.color);
-	}
-	obs_source_video_render(background->child);
-}
-
-void legacyBackgroundEnum(void *data, obs_source_enum_proc_t callback,
-			  void *param)
-{
-	auto *background = static_cast<LegacyBackgroundSource *>(data);
-	callback(background->owner, background->child, param);
-}
-
-bool legacyBackgroundAudioRender(void *, uint64_t *, obs_source_audio_mix *,
-				 uint32_t, size_t, size_t)
-{
-	/* Legacy text sources are video-only. Composite inputs still require an
-	 * audio callback in OBS 32, so explicitly report that there is no mix. */
 	return false;
 }
 
@@ -358,30 +337,17 @@ void overlay_register_state_source()
 	info.id = OVERLAY_STATE_SOURCE_ID;
 	info.type = OBS_SOURCE_TYPE_INPUT;
 	info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW |
-			    OBS_SOURCE_CAP_DISABLED;
+			    OBS_SOURCE_COMPOSITE | OBS_SOURCE_CAP_DISABLED;
 	info.get_name = overlayStateName;
 	info.create = overlayStateCreate;
 	info.destroy = overlayStateDestroy;
 	info.get_width = overlayStateWidth;
 	info.get_height = overlayStateHeight;
+	info.update = overlayStateUpdate;
 	info.video_render = overlayStateRender;
-	obs_register_source(&info);
-
-	info = {};
-	info.id = LEGACY_BACKGROUND_SOURCE_ID;
-	info.type = OBS_SOURCE_TYPE_INPUT;
-	info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW |
-			    OBS_SOURCE_COMPOSITE | OBS_SOURCE_CAP_DISABLED;
-	info.get_name = legacyBackgroundName;
-	info.create = legacyBackgroundCreate;
-	info.destroy = legacyBackgroundDestroy;
-	info.get_width = legacyBackgroundWidth;
-	info.get_height = legacyBackgroundHeight;
-	info.update = legacyBackgroundUpdate;
-	info.video_render = legacyBackgroundRender;
-	info.audio_render = legacyBackgroundAudioRender;
-	info.enum_active_sources = legacyBackgroundEnum;
-	info.enum_all_sources = legacyBackgroundEnum;
+	info.audio_render = overlayStateAudioRender;
+	info.enum_active_sources = overlayStateEnum;
+	info.enum_all_sources = overlayStateEnum;
 	obs_register_source(&info);
 }
 
@@ -401,7 +367,7 @@ obs_source_t *overlay_create_legacy_background_source(
 	obs_data_set_int(settings, S_LEGACY_BACKGROUND_OPACITY,
 			 background.opacity_percent);
 	obs_source_t *source = obs_source_create_private(
-		LEGACY_BACKGROUND_SOURCE_ID, nullptr, settings);
+		OVERLAY_STATE_SOURCE_ID, nullptr, settings);
 	obs_data_release(settings);
 	return source;
 }

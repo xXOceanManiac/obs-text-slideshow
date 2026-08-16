@@ -195,8 +195,8 @@ require_contains(
 )
 require_contains(
   "${renderer}"
-  "obs-text-slideshow-legacy-background"
-  "the shared Legacy background source is not registered"
+  "S_LEGACY_CHILD_POINTER"
+  "the shared overlay-state compositor cannot receive a Legacy child"
 )
 require_contains(
   "${renderer}"
@@ -205,27 +205,32 @@ require_contains(
 )
 require_contains(
   "${renderer}"
-  "obs_source_video_render(background->child);"
+  "obs_source_video_render(state->child);"
   "Legacy text is not rendered above its background"
 )
 require_contains(
   "${renderer}"
-  "info.audio_render = legacyBackgroundAudioRender;"
-  "the Legacy composite source lacks OBS 32's required audio callback"
+  "info.audio_render = overlayStateAudioRender;"
+  "the shared composite source lacks OBS 32's required audio callback"
 )
 require_contains(
   "${renderer}"
-  "return obs_source_get_width("
+  "callback(state->owner, state->child, param);"
+  "the shared composite source does not enumerate its Legacy child"
+)
+require_contains(
+  "${renderer}"
+  "state->child ? obs_source_get_width(state->child)"
   "the Legacy wrapper can change the native source width"
 )
 require_contains(
   "${renderer}"
-  "return obs_source_get_height("
+  "state->child ? obs_source_get_height(state->child)"
   "the Legacy wrapper can change the native source height"
 )
 require_contains(
   "${renderer}"
-  "obs_source_release(background->child);"
+  "obs_source_release(state->child);"
   "the Legacy wrapper leaks its native child reference"
 )
 require_contains(
