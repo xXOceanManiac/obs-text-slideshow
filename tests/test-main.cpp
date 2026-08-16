@@ -1,4 +1,5 @@
 #include "files.h"
+#include "overlay-cue.h"
 #include "overlay-preset.h"
 #include "slideshow-state.h"
 #include "utils.h"
@@ -737,6 +738,215 @@ void testOverlayFallbackAndEmptySlides()
 	      "legacy text remains outside modern text composition");
 }
 
+void testCueDirectiveParsing()
+{
+	const std::string speaker_raw =
+		"\n \t\n  @PRESET SPEAKER  \nDavid A. Bednar\n"
+		"Of the Quorum of the Twelve Apostles";
+	const OverlayParsedCue speaker =
+		overlay_parse_cue(speaker_raw, OverlayPreset::Legacy);
+	check(speaker.raw_text == speaker_raw,
+	      "cue parsing preserves the exact stored source text");
+	check(speaker.directive_present &&
+		      speaker.effective_preset == OverlayPreset::Speaker,
+	      "the first non-empty directive ignores case and whitespace");
+	check(speaker.renderable_content.find("@PRESET") == std::string::npos,
+	      "the directive is removed from renderable content");
+	check(speaker.speaker_name == "David A. Bednar" &&
+		      speaker.speaker_detail ==
+			      "Of the Quorum of the Twelve Apostles",
+	      "speaker cues separate one name from cohesive details");
+	check(speaker.dock_label == "Speaker — David A. Bednar",
+	      "speaker cues expose a concise operator label");
+
+	const OverlayParsedCue name_only = overlay_parse_cue(
+		"@preset speaker\nRussell M. Nelson", OverlayPreset::Quote);
+	check(name_only.speaker_name == "Russell M. Nelson" &&
+		      name_only.speaker_detail.empty(),
+	      "name-only speaker cues remain valid");
+
+	const OverlayParsedCue later = overlay_parse_cue(
+		"Visible first\n@preset clear", OverlayPreset::HymnLyrics);
+	check(!later.directive_present &&
+		      later.effective_preset == OverlayPreset::HymnLyrics &&
+		      later.renderable_content == "Visible first\n@preset clear",
+	      "directives after the first non-empty line remain ordinary content");
+
+	const OverlayParsedCue untagged = overlay_parse_cue(
+		"Existing saved slide", OverlayPreset::Quote);
+	check(!untagged.directive_present &&
+		      untagged.effective_preset == OverlayPreset::Quote &&
+		      untagged.renderable_content == "Existing saved slide",
+	      "untagged cues use the source-level preset unchanged");
+}
+
+void testCuePresetContent()
+{
+	for (const std::string &prefix : {std::string("—"), std::string("–"),
+					 std::string("--")}) {
+		const OverlayParsedCue cue = overlay_parse_cue(
+			"@preset quote\nFaith and hope.\n" + prefix +
+				" Alma 32:21",
+			OverlayPreset::Legacy);
+		check(cue.quote_text == "Faith and hope." &&
+			      cue.quote_attribution == prefix + " Alma 32:21",
+		      "all supported quote attribution prefixes are recognized");
+	}
+
+	const OverlayParsedCue no_attribution = overlay_parse_cue(
+		"@preset quote\nFaith and hope.\nAlma explains the principle.",
+		OverlayPreset::Legacy);
+	check(no_attribution.quote_attribution.empty() &&
+		      no_attribution.quote_text ==
+			      "Faith and hope.\nAlma explains the principle.",
+	      "a final line without a dash remains quotation text");
+
+	const OverlayParsedCue one_line = overlay_parse_cue(
+		"@preset hymn\nCome, follow me.", OverlayPreset::Speaker);
+	check(one_line.hymn_visual_line_count == 1 &&
+		      one_line.validation == OverlayCueValidation::Valid,
+	      "a one-line hymn cue is valid");
+	const OverlayParsedCue two_lines = overlay_parse_cue(
+		"@preset hymn\nHis house shall there be reared,\n"
+		"His glory to display,",
+		OverlayPreset::Speaker);
+	check(two_lines.hymn_visual_line_count == 2,
+	      "the hymn directive is excluded from the two-line count");
+	const OverlayParsedCue too_many = overlay_parse_cue(
+		"@preset hymn\nOne\nTwo\nThree", OverlayPreset::Legacy);
+	check(too_many.hymn_visual_line_count == 3 &&
+		      too_many.validation == OverlayCueValidation::HymnTooManyLines &&
+		      !too_many.warning.empty() &&
+		      too_many.dock_label ==
+			      "Hymn warning — split into two slides",
+	      "more than two visible hymn lines produce log and dock warnings");
+
+	const OverlayParsedCue clear = overlay_parse_cue(
+		"@preset clear\ntext that must not air", OverlayPreset::Speaker);
+	check(clear.clear && clear.renderable_content.empty() &&
+		      clear.dock_label == "Clear" &&
+		      overlay_cue_requires_full_canvas(clear),
+	      "Clear is a navigable full-canvas cue with no rendered content");
+	const OverlayLayout clear_layout = overlay_calculate_layout(
+		OverlayPreset::Clear, {1920, 1080});
+	check(clear_layout.canvas.width == 1920 &&
+		      clear_layout.canvas.height == 1080 &&
+		      nearlyEqual(clear_layout.banner.width, 0.0f) &&
+		      overlay_build_text_items(OverlayPreset::Clear, {"hidden", {}},
+					       clear_layout)
+			      .empty(),
+	      "Clear retains full-canvas dimensions while rendering transparency");
+
+	for (const std::string &raw : {std::string("@preset unknown\nExample"),
+				       std::string("@preset   \nExample")}) {
+		const OverlayParsedCue invalid =
+			overlay_parse_cue(raw, OverlayPreset::HymnLyrics);
+		check(invalid.effective_preset == OverlayPreset::Invalid &&
+			      invalid.renderable_content.empty() &&
+			      invalid.validation ==
+				      OverlayCueValidation::InvalidDirective &&
+			      !invalid.warning.empty() &&
+			      invalid.dock_label.rfind("Invalid preset — ", 0) == 0,
+		      "unknown and missing preset names fail transparent and live-safe");
+	}
+}
+
+void testCueInputModesAndPersistence()
+{
+	const std::string manual = "@preset clear";
+	const OverlayParsedCue manual_cue =
+		overlay_parse_cue(manual, OverlayPreset::Legacy);
+	check(manual_cue.clear && manual_cue.raw_text == manual,
+	      "manual text input preserves and parses Clear cues");
+
+	const auto single_path = writeFixture(
+		"mixed-cues.txt",
+		"@preset speaker\nName\nTitle\n\n@preset clear\n\n"
+		"@preset hymn\nLine one\nLine two");
+	std::vector<char *> entries;
+	load_text_from_file(entries, single_path.string().c_str());
+	check(entries.size() == 3,
+	      "the existing blank-line delimiter preserves three mixed cues");
+	if (entries.size() == 3) {
+		check(overlay_parse_cue(entries[0], OverlayPreset::Legacy)
+			      .effective_preset == OverlayPreset::Speaker &&
+			      overlay_parse_cue(entries[1], OverlayPreset::Legacy).clear &&
+			      overlay_parse_cue(entries[2], OverlayPreset::Legacy)
+				      .hymn_visual_line_count == 2,
+		      "single-file entries use the same shared cue parser");
+	}
+	freeTexts(entries);
+	std::filesystem::remove(single_path);
+
+	const auto first_path = writeFixture("cue-one.txt", "@preset quote\nText");
+	const auto second_path = writeFixture("cue-two.txt", "@preset clear");
+	char *first = os_quick_read_utf8_file(first_path.string().c_str());
+	char *second = os_quick_read_utf8_file(second_path.string().c_str());
+	check(first && second &&
+		      overlay_parse_cue(first, OverlayPreset::Legacy)
+			      .effective_preset == OverlayPreset::Quote &&
+		      overlay_parse_cue(second, OverlayPreset::Legacy).clear,
+	      "multiple-file input uses the same shared cue parser per file");
+	bfree(first);
+	bfree(second);
+	std::filesystem::remove(first_path);
+	std::filesystem::remove(second_path);
+
+	obs_data_t *settings = obs_data_create();
+	obs_data_array_t *slides = obs_data_array_create();
+	for (const char *raw : {"@preset speaker\nName", "@preset clear"}) {
+		obs_data_t *item = obs_data_create();
+		obs_data_set_string(item, "value", raw);
+		obs_data_array_push_back(slides, item);
+		obs_data_release(item);
+	}
+	obs_data_set_array(settings, "texts", slides);
+	obs_data_array_release(slides);
+	obs_data_array_t *reloaded = obs_data_get_array(settings, "texts");
+	check(obs_data_array_count(reloaded) == 2,
+	      "source serialization retains Clear in normal index order");
+	obs_data_t *saved_clear = obs_data_array_item(reloaded, 1);
+	check(std::string(obs_data_get_string(saved_clear, "value")) ==
+		      "@preset clear" &&
+		      slideshow_next_index(0, obs_data_array_count(reloaded)) == 1 &&
+		      slideshow_previous_index(0, obs_data_array_count(reloaded)) == 1,
+	      "serialized Clear survives reload and Previous/Next navigation");
+	obs_data_release(saved_clear);
+	obs_data_array_release(reloaded);
+	obs_data_release(settings);
+}
+
+void testCueTransitionDimensions()
+{
+	const std::vector<std::pair<const char *, const char *>> pairs = {
+		{"@preset speaker\nName", "@preset clear"},
+		{"@preset clear", "@preset quote\nText"},
+		{"@preset quote\nText", "@preset clear"},
+		{"@preset clear", "@preset hymn\nLine"},
+		{"@preset hymn\nLine", "@preset hymn\nNext"},
+		{"@preset hymn\nLine", "@preset clear"},
+		{"@preset speaker\nName", "@preset quote\nText"},
+		{"@preset quote\nText", "@preset hymn\nLine"},
+	};
+	for (const auto &pair : pairs) {
+		const OverlayParsedCue from =
+			overlay_parse_cue(pair.first, OverlayPreset::Legacy);
+		const OverlayParsedCue to =
+			overlay_parse_cue(pair.second, OverlayPreset::Legacy);
+		const OverlayLayout from_layout = overlay_calculate_layout(
+			from.effective_preset, {2560, 1440});
+		const OverlayLayout to_layout = overlay_calculate_layout(
+			to.effective_preset, {2560, 1440});
+		check(overlay_cue_requires_full_canvas(from) &&
+			      overlay_cue_requires_full_canvas(to) &&
+			      from_layout.canvas.width == to_layout.canvas.width &&
+			      from_layout.canvas.height == to_layout.canvas.height,
+		      "every required mixed transition keeps stable canvas dimensions");
+	}
+	check(slideshow_next_index(1, 3) == 2,
+	      "Clear participates in automatic index advancement instead of ending");
+}
+
 } // namespace
 
 int main()
@@ -755,6 +965,10 @@ int main()
 	testRuntimeQuoteWrapping();
 	testSpeakerDetailFitting();
 	testOverlayFallbackAndEmptySlides();
+	testCueDirectiveParsing();
+	testCuePresetContent();
+	testCueInputModesAndPersistence();
+	testCueTransitionDimensions();
 
 	if (failures != 0) {
 		std::cerr << failures << " test assertion(s) failed\n";

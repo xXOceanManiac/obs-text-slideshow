@@ -16,6 +16,7 @@ file(READ "${PROJECT_SOURCE_DIR}/src/obs-text-slideshow.cpp" slideshow)
 file(READ "${PROJECT_SOURCE_DIR}/src/obs-text-freetype2-slideshow.cpp" freetype)
 file(READ "${PROJECT_SOURCE_DIR}/src/obs-text-gdiplus-slideshow.cpp" gdiplus)
 file(READ "${PROJECT_SOURCE_DIR}/src/overlay-render.cpp" renderer)
+file(READ "${PROJECT_SOURCE_DIR}/src/overlay-cue.cpp" cue_parser)
 file(READ "${PROJECT_SOURCE_DIR}/src/overlay-preset.h" preset_header)
 
 require_contains(
@@ -35,20 +36,45 @@ require_contains(
 )
 require_contains(
   "${slideshow}"
-  "overlay_render_banner(layout);"
-  "the shared slideshow renderer does not draw the modern banner"
+  "overlay_parse_cue(raw_text, source_preset)"
+  "all input modes do not use the shared platform-independent cue parser"
+)
+require_absent(
+  "${slideshow}"
+  "overlay_render_banner("
+  "the parent renderer can leave a stale source-level banner during transitions"
+)
+require_contains(
+  "${slideshow}"
+  "cue.renderable_content.c_str()"
+  "directives can reach the native rendered text"
+)
+require_contains(
+  "${slideshow}"
+  "cue.warning.c_str()"
+  "malformed cues and oversized hymn cues are not logged"
+)
+require_contains(
+  "${slideshow}"
+  "data.dock_label"
+  "the dock does not receive cue-aware operator labels"
 )
 
 foreach(platform IN ITEMS freetype gdiplus)
   require_contains(
     "${${platform}}"
-    "overlay_create_slide_source(file_path, text, text_ss_settings"
+    "overlay_create_slide_source(text, overlay_preset, canvas"
     "${platform} does not use shared modern slide composition"
   )
   require_contains(
     "${${platform}}"
-    "overlay_preset_from_settings(text_ss_settings)"
-    "${platform} does not preserve a separate legacy creation path"
+    "overlay_preset_is_modern(overlay_preset)"
+    "${platform} does not select its legacy path from the shared cue result"
+  )
+  require_absent(
+    "${${platform}}"
+    "overlay_parse_cue("
+    "${platform} duplicates directive parsing"
   )
   require_absent(
     "${${platform}}"
@@ -69,8 +95,8 @@ require_contains(
 )
 require_absent(
   "${renderer}"
-  "obs_canvas_scene_create(canvas, nullptr)"
-  "modern scene creation republishes a scene during source loading"
+  "obs_canvas_scene_create("
+  "modern scene creation regressed to the deadlocking canvas-publication path"
 )
 require_absent(
   "${renderer}"
@@ -91,6 +117,31 @@ require_absent(
   "${renderer}"
   "OBS_BOUNDS_MAX_ONLY"
   "modern Quote or Speaker text can still be shrunk by a second bounds pass"
+)
+require_contains(
+  "${renderer}"
+  "createOverlayStateSource(preset, layout.canvas)"
+  "modern, Clear, and invalid cues lack a full-canvas state child"
+)
+require_contains(
+  "${renderer}"
+  "obs_scene_add(scene, state_source);"
+  "the banner/transparent state is not composed inside each transitioning cue"
+)
+require_contains(
+  "${renderer}"
+  "OBS_SOURCE_CAP_DISABLED"
+  "the internal overlay-state source is exposed as an operator source type"
+)
+require_contains(
+  "${cue_parser}"
+  "OverlayPreset::Invalid"
+  "invalid directives do not fail to a dedicated transparent cue"
+)
+require_contains(
+  "${cue_parser}"
+  "OverlayPreset::Clear"
+  "Clear is not retained as a real parsed cue"
 )
 require_absent(
   "${renderer}"

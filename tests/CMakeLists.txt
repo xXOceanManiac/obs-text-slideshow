@@ -6,6 +6,8 @@ target_sources(
     test-main.cpp
     "${CMAKE_CURRENT_SOURCE_DIR}/../src/files.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../src/files.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../src/overlay-cue.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../src/overlay-cue.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/../src/overlay-preset.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../src/overlay-preset.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/../src/slideshow-state.cpp"

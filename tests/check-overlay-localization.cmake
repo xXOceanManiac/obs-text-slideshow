@@ -11,6 +11,7 @@ set(
   "SlideShow.OverlayPreset.HymnLyrics="
   "SlideShow.OverlayPreset.Speaker="
   "SlideShow.OverlayPreset.Quote="
+  "SlideShow.HymnHelp="
 )
 
 foreach(locale_file IN LISTS locale_files)
