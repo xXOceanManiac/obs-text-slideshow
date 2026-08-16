@@ -330,6 +330,42 @@ void overlay_set_default_preset(obs_data_t *settings)
 					    OVERLAY_PRESET_LEGACY);
 }
 
+void overlay_set_default_legacy_background(obs_data_t *settings)
+{
+	if (!settings)
+		return;
+	obs_data_set_default_bool(settings, S_LEGACY_BACKGROUND_ENABLED, false);
+	obs_data_set_default_int(settings, S_LEGACY_BACKGROUND_COLOR, 0x000000);
+	obs_data_set_default_int(settings, S_LEGACY_BACKGROUND_OPACITY, 50);
+}
+
+LegacyBackgroundSettings
+overlay_legacy_background_from_settings(obs_data_t *settings,
+					OverlayPreset preset)
+{
+	LegacyBackgroundSettings background = {};
+	if (!settings || preset != OverlayPreset::Legacy)
+		return background;
+	background.enabled =
+		obs_data_get_bool(settings, S_LEGACY_BACKGROUND_ENABLED);
+	background.color = static_cast<uint32_t>(
+		obs_data_get_int(settings, S_LEGACY_BACKGROUND_COLOR)) &
+		0x00FFFFFFU;
+	const long long opacity =
+		obs_data_get_int(settings, S_LEGACY_BACKGROUND_OPACITY);
+	background.opacity_percent = static_cast<uint8_t>(
+		std::clamp(opacity, 0LL, 100LL));
+	return background;
+}
+
+float overlay_legacy_background_alpha(
+	const LegacyBackgroundSettings &background)
+{
+	return background.enabled
+		? static_cast<float>(background.opacity_percent) / 100.0f
+		: 0.0f;
+}
+
 OverlayCanvas overlay_resolve_canvas(uint32_t width, uint32_t height)
 {
 	if (width == 0 || height == 0)

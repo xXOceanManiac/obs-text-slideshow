@@ -11,12 +11,21 @@ namespace {
 
 constexpr char OVERLAY_STATE_SOURCE_ID[] =
 	"obs-text-slideshow-overlay-state";
+constexpr char LEGACY_BACKGROUND_SOURCE_ID[] =
+	"obs-text-slideshow-legacy-background";
 constexpr char S_STATE_PRESET[] = "preset";
 constexpr char S_STATE_WIDTH[] = "width";
 constexpr char S_STATE_HEIGHT[] = "height";
+constexpr char S_LEGACY_CHILD_POINTER[] = "legacy_child_pointer";
 
 struct OverlayStateSource {
 	OverlayLayout layout;
+};
+
+struct LegacyBackgroundSource {
+	obs_source_t *owner;
+	obs_source_t *child;
+	LegacyBackgroundSettings background;
 };
 
 struct OverlayPoint {
@@ -24,14 +33,18 @@ struct OverlayPoint {
 	float y;
 };
 
-uint32_t bannerColor(float opacity)
+uint32_t colorWithOpacity(uint32_t color, float opacity)
 {
 	const uint32_t alpha = static_cast<uint32_t>(
 		std::round(std::clamp(opacity, 0.0f, 1.0f) * 255.0f));
+	return (color & 0x00FFFFFFU) | (alpha << 24);
+}
+
+constexpr uint32_t bannerColor()
+{
 	return overlay_style::BANNER_RED |
 	       (static_cast<uint32_t>(overlay_style::BANNER_GREEN) << 8) |
-	       (static_cast<uint32_t>(overlay_style::BANNER_BLUE) << 16) |
-	       (alpha << 24);
+	       (static_cast<uint32_t>(overlay_style::BANNER_BLUE) << 16);
 }
 
 uint32_t vertexOpacityColor(float opacity)
@@ -41,7 +54,8 @@ uint32_t vertexOpacityColor(float opacity)
 	return 0x00FFFFFFU | (alpha << 24);
 }
 
-void drawPolygon(const OverlayPoint *points, size_t count, float opacity)
+void drawPolygon(const OverlayPoint *points, size_t count, float opacity,
+		 uint32_t rgb = bannerColor())
 {
 	if (!points || count < 3 || opacity <= 0.0f)
 		return;
@@ -56,7 +70,7 @@ void drawPolygon(const OverlayPoint *points, size_t count, float opacity)
 		return;
 
 	vec4 color;
-	vec4_from_rgba_srgb(&color, bannerColor(opacity));
+	vec4_from_rgba_srgb(&color, colorWithOpacity(rgb, opacity));
 	gs_effect_set_vec4(color_parameter, &color);
 
 	const bool previous_srgb = gs_framebuffer_srgb_enabled();
@@ -76,7 +90,7 @@ void drawPolygon(const OverlayPoint *points, size_t count, float opacity)
 }
 
 void drawRectangle(float left, float top, float right, float bottom,
-		   float opacity)
+		   float opacity, uint32_t color = bannerColor())
 {
 	const OverlayPoint points[] = {
 		{left, top},
@@ -84,7 +98,7 @@ void drawRectangle(float left, float top, float right, float bottom,
 		{right, bottom},
 		{left, bottom},
 	};
-	drawPolygon(points, 4, opacity);
+	drawPolygon(points, 4, opacity, color);
 }
 
 void renderHymnBanner(const OverlayLayout &layout)
@@ -141,7 +155,7 @@ void renderLowerThirdBanner(const OverlayLayout &layout)
 		return;
 
 	vec4 color;
-	vec4_from_rgba_srgb(&color, bannerColor(1.0f));
+	vec4_from_rgba_srgb(&color, colorWithOpacity(bannerColor(), 1.0f));
 	gs_effect_set_vec4(color_parameter, &color);
 
 	const bool previous_srgb = gs_framebuffer_srgb_enabled();
@@ -250,6 +264,84 @@ obs_source_t *createOverlayStateSource(OverlayPreset preset,
 	return source;
 }
 
+const char *legacyBackgroundName(void *)
+{
+	return "Text Slideshow Legacy Background";
+}
+
+void legacyBackgroundUpdate(void *data, obs_data_t *settings)
+{
+	auto *background = static_cast<LegacyBackgroundSource *>(data);
+	background->background = overlay_legacy_background_from_settings(
+		settings, OverlayPreset::Legacy);
+	obs_data_t *child_settings = obs_data_create();
+	obs_data_apply(child_settings, settings);
+	/* GDI+ has a pre-existing native background setting. The shared wrapper
+	 * is the single background authority while enabled, so prevent a second
+	 * background pass without changing the disabled legacy path. */
+	obs_data_set_int(child_settings, "bk_opacity", 0);
+	obs_source_update(background->child, child_settings);
+	obs_data_release(child_settings);
+}
+
+void *legacyBackgroundCreate(obs_data_t *settings, obs_source_t *source)
+{
+	const auto pointer = static_cast<uintptr_t>(
+		obs_data_get_int(settings, S_LEGACY_CHILD_POINTER));
+	auto *child = reinterpret_cast<obs_source_t *>(pointer);
+	child = obs_source_get_ref(child);
+	if (!child)
+		return nullptr;
+	auto *background = new LegacyBackgroundSource{
+		source,
+		child,
+		overlay_legacy_background_from_settings(settings,
+						OverlayPreset::Legacy),
+	};
+	return background;
+}
+
+void legacyBackgroundDestroy(void *data)
+{
+	auto *background = static_cast<LegacyBackgroundSource *>(data);
+	obs_source_release(background->child);
+	delete background;
+}
+
+uint32_t legacyBackgroundWidth(void *data)
+{
+	return obs_source_get_width(
+		static_cast<LegacyBackgroundSource *>(data)->child);
+}
+
+uint32_t legacyBackgroundHeight(void *data)
+{
+	return obs_source_get_height(
+		static_cast<LegacyBackgroundSource *>(data)->child);
+}
+
+void legacyBackgroundRender(void *data, gs_effect_t *)
+{
+	auto *background = static_cast<LegacyBackgroundSource *>(data);
+	const uint32_t width = obs_source_get_width(background->child);
+	const uint32_t height = obs_source_get_height(background->child);
+	const float opacity =
+		overlay_legacy_background_alpha(background->background);
+	if (width && height && opacity > 0.0f) {
+		drawRectangle(0.0f, 0.0f, static_cast<float>(width),
+			      static_cast<float>(height), opacity,
+			      background->background.color);
+	}
+	obs_source_video_render(background->child);
+}
+
+void legacyBackgroundEnum(void *data, obs_source_enum_proc_t callback,
+			  void *param)
+{
+	auto *background = static_cast<LegacyBackgroundSource *>(data);
+	callback(background->owner, background->child, param);
+}
+
 } // namespace
 
 void overlay_register_state_source()
@@ -266,6 +358,43 @@ void overlay_register_state_source()
 	info.get_height = overlayStateHeight;
 	info.video_render = overlayStateRender;
 	obs_register_source(&info);
+
+	info = {};
+	info.id = LEGACY_BACKGROUND_SOURCE_ID;
+	info.type = OBS_SOURCE_TYPE_INPUT;
+	info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW |
+			    OBS_SOURCE_COMPOSITE | OBS_SOURCE_CAP_DISABLED;
+	info.get_name = legacyBackgroundName;
+	info.create = legacyBackgroundCreate;
+	info.destroy = legacyBackgroundDestroy;
+	info.get_width = legacyBackgroundWidth;
+	info.get_height = legacyBackgroundHeight;
+	info.update = legacyBackgroundUpdate;
+	info.video_render = legacyBackgroundRender;
+	info.enum_active_sources = legacyBackgroundEnum;
+	info.enum_all_sources = legacyBackgroundEnum;
+	obs_register_source(&info);
+}
+
+obs_source_t *overlay_create_legacy_background_source(
+	obs_source_t *legacy_text_source,
+	const LegacyBackgroundSettings &background)
+{
+	if (!legacy_text_source || !background.enabled)
+		return nullptr;
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_int(settings, S_LEGACY_CHILD_POINTER,
+			 static_cast<long long>(reinterpret_cast<uintptr_t>(
+				 legacy_text_source)));
+	obs_data_set_bool(settings, S_LEGACY_BACKGROUND_ENABLED, true);
+	obs_data_set_int(settings, S_LEGACY_BACKGROUND_COLOR,
+			 background.color);
+	obs_data_set_int(settings, S_LEGACY_BACKGROUND_OPACITY,
+			 background.opacity_percent);
+	obs_source_t *source = obs_source_create_private(
+		LEGACY_BACKGROUND_SOURCE_ID, nullptr, settings);
+	obs_data_release(settings);
+	return source;
 }
 
 obs_source_t *overlay_create_slide_source(

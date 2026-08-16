@@ -95,7 +95,8 @@ void previous_slide_hotkey(void *data, obs_hotkey_id id, obs_hotkey_t *hotkey,
 
 static obs_source_t *get_source(struct darray *array, const char *file_path,
 				const char *text, OverlayPreset overlay_preset,
-				OverlayCanvas canvas)
+				OverlayCanvas canvas,
+				const LegacyBackgroundSettings &background)
 {
 	DARRAY(struct text_data) text_srcs;
 	obs_source_t *source = NULL;
@@ -108,7 +109,14 @@ static obs_source_t *get_source(struct darray *array, const char *file_path,
 		const bool same_presentation =
 			text_srcs.array[i].overlay_preset == overlay_preset &&
 			text_srcs.array[i].canvas_width == canvas.width &&
-			text_srcs.array[i].canvas_height == canvas.height;
+			text_srcs.array[i].canvas_height == canvas.height &&
+			text_srcs.array[i].legacy_background_enabled ==
+				background.enabled &&
+			(!background.enabled ||
+			 (text_srcs.array[i].legacy_background_color ==
+				  background.color &&
+			  text_srcs.array[i].legacy_background_opacity ==
+				  background.opacity_percent));
 
 		if (same_presentation && file_path && curr_file_path && text &&
 		    curr_text && strcmp(file_path, curr_file_path) == 0 &&
@@ -132,7 +140,7 @@ static void add_text_src(struct text_slideshow *text_ss, struct darray *array,
 			 const char *file_path, const char *text, uint32_t *cx,
 			 uint32_t *cy, obs_data_t *settings,
 			 text_source_create text_creator,
-			 OverlayPreset source_preset, OverlayCanvas canvas,
+			 OverlayPreset *active_preset, OverlayCanvas canvas,
 			 bool *full_canvas)
 {
 	DARRAY(struct text_data) new_text_data;
@@ -147,7 +155,8 @@ static void add_text_src(struct text_slideshow *text_ss, struct darray *array,
 	if (!raw_text)
 		raw_text = "";
 
-	const OverlayParsedCue cue = overlay_parse_cue(raw_text, source_preset);
+	const OverlayParsedCue cue =
+		overlay_resolve_cue(raw_text, *active_preset);
 	const OverlayCanvas presentation_canvas =
 		overlay_cue_requires_full_canvas(cue) ? canvas
 						      : OverlayCanvas{0, 0};
@@ -156,23 +165,37 @@ static void add_text_src(struct text_slideshow *text_ss, struct darray *array,
 	if (!cue.warning.empty())
 		blog(LOG_WARNING, "[obs-text-slideshow] %s",
 		     cue.warning.c_str());
+	const LegacyBackgroundSettings background =
+		overlay_legacy_background_from_settings(settings,
+						cue.effective_preset);
 
 	new_text_data.da = *array;
 
 	pthread_mutex_lock(&text_ss->mutex);
 	new_source = get_source(&text_ss->text_srcs.da, file_path, raw_text,
-				cue.effective_preset, presentation_canvas);
+				cue.effective_preset, presentation_canvas,
+				background);
 	pthread_mutex_unlock(&text_ss->mutex);
 
 	if (!new_source)
 		new_source = get_source(&new_text_data.da, file_path, raw_text,
-					cue.effective_preset, presentation_canvas);
+					cue.effective_preset, presentation_canvas,
+					background);
 	if (!new_source) {
 		const bool modern = overlay_cue_requires_full_canvas(cue);
 		new_source = (*text_creator)(
 			modern ? nullptr : file_path,
 			modern ? cue.renderable_content.c_str() : text,
 			cue.effective_preset, presentation_canvas, settings);
+		if (new_source && background.enabled) {
+			obs_source_t *background_source =
+				overlay_create_legacy_background_source(
+					new_source, background);
+			if (background_source) {
+				obs_source_release(new_source);
+				new_source = background_source;
+			}
+		}
 	}
 
 	if (new_source) {
@@ -184,7 +207,8 @@ static void add_text_src(struct text_slideshow *text_ss, struct darray *array,
 		data.file_path = file_path ? bstrdup(file_path) : nullptr;
 		data.text = bstrdup(raw_text);
 		data.dock_label = bstrdup(
-			(!cue.directive_present && source_preset == OverlayPreset::Legacy &&
+			(!cue.directive_present &&
+			 cue.effective_preset == OverlayPreset::Legacy &&
 			 file_path)
 				? file_path
 				: cue.dock_label.c_str());
@@ -192,6 +216,9 @@ static void add_text_src(struct text_slideshow *text_ss, struct darray *array,
 		data.overlay_preset = cue.effective_preset;
 		data.canvas_width = presentation_canvas.width;
 		data.canvas_height = presentation_canvas.height;
+		data.legacy_background_enabled = background.enabled;
+		data.legacy_background_color = background.color;
+		data.legacy_background_opacity = background.opacity_percent;
 		da_push_back(new_text_data, &data);
 
 		if (!overlay_cue_requires_full_canvas(cue) &&
@@ -462,6 +489,7 @@ void text_ss_update(void *data, obs_data_t *settings,
 	const char *behavior;
 	const char *mode;
 	OverlayPreset overlay_preset;
+	OverlayPreset active_preset;
 	OverlayCanvas overlay_canvas;
 	bool full_canvas;
 
@@ -477,6 +505,7 @@ void text_ss_update(void *data, obs_data_t *settings,
 
 	da_init(new_text_srcs);
 	overlay_preset = overlay_preset_from_settings(settings);
+	active_preset = overlay_preset;
 	overlay_canvas = overlay_current_canvas();
 	full_canvas = overlay_preset_is_modern(overlay_preset);
 
@@ -533,7 +562,7 @@ void text_ss_update(void *data, obs_data_t *settings,
 				obs_data_get_string(item, "value");
 			add_text_src(text_ss, &new_text_srcs.da, NULL,
 				     curr_text, &cx, &cy, settings,
-				     text_creator, overlay_preset,
+				     text_creator, &active_preset,
 				     overlay_canvas, &full_canvas);
 			obs_data_release(item);
 		}
@@ -559,7 +588,7 @@ void text_ss_update(void *data, obs_data_t *settings,
 			for (unsigned int i = 0; i < texts.size(); i++) {
 				add_text_src(text_ss, &new_text_srcs.da, NULL,
 					     texts[i], &cx, &cy, settings,
-					     text_creator, overlay_preset,
+					     text_creator, &active_preset,
 					     overlay_canvas, &full_canvas);
 				bfree((void *)texts[i]);
 			}
@@ -601,7 +630,7 @@ void text_ss_update(void *data, obs_data_t *settings,
 						     dir_path.array, NULL, &cx,
 						     &cy, settings,
 						     text_creator,
-						     overlay_preset,
+						     &active_preset,
 						     overlay_canvas,
 						     &full_canvas);
 				}
@@ -611,7 +640,7 @@ void text_ss_update(void *data, obs_data_t *settings,
 			} else {
 				add_text_src(text_ss, &new_text_srcs.da, path,
 					     NULL, &cx, &cy, settings,
-					     text_creator, overlay_preset,
+					     text_creator, &active_preset,
 					     overlay_canvas, &full_canvas);
 			}
 
@@ -1040,6 +1069,7 @@ uint32_t text_ss_height(void *data)
 void ss_defaults(obs_data_t *settings)
 {
 	overlay_set_default_preset(settings);
+	overlay_set_default_legacy_background(settings);
 	obs_data_set_default_string(settings, S_TRANSITION, "fade");
 	obs_data_set_default_int(settings, S_SLIDE_TIME, 8000);
 	obs_data_set_default_int(settings, S_TR_SPEED, 700);
@@ -1077,6 +1107,27 @@ static bool use_custom_delim_changed(obs_properties_t *props, obs_property_t *p,
 	return true;
 }
 
+static void set_legacy_background_visibility(obs_properties_t *props,
+					     bool visible)
+{
+	for (const char *name : {S_LEGACY_BACKGROUND_ENABLED,
+				 S_LEGACY_BACKGROUND_COLOR,
+				 S_LEGACY_BACKGROUND_OPACITY}) {
+		obs_property_t *property = obs_properties_get(props, name);
+		if (property)
+			obs_property_set_visible(property, visible);
+	}
+}
+
+static bool overlay_preset_changed(obs_properties_t *props, obs_property_t *,
+				   obs_data_t *settings)
+{
+	set_legacy_background_visibility(
+		props, overlay_preset_from_settings(settings) ==
+			       OverlayPreset::Legacy);
+	return true;
+}
+
 void ss_properites(void *data, obs_properties_t *props)
 {
 	struct text_slideshow *text_ss = (text_slideshow *)data;
@@ -1103,8 +1154,19 @@ void ss_properites(void *data, obs_properties_t *props)
 				     OVERLAY_PRESET_SPEAKER);
 	obs_property_list_add_string(p, T_OVERLAY_PRESET_QUOTE,
 				     OVERLAY_PRESET_QUOTE);
+	obs_property_set_modified_callback(p, overlay_preset_changed);
 	obs_properties_add_text(props, "hymn_slide_help", T_HYMN_HELP,
 				OBS_TEXT_INFO);
+	obs_properties_add_bool(props, S_LEGACY_BACKGROUND_ENABLED,
+				T_LEGACY_BACKGROUND_ENABLE);
+	obs_properties_add_color(props, S_LEGACY_BACKGROUND_COLOR,
+				 T_LEGACY_BACKGROUND_COLOR);
+	p = obs_properties_add_int_slider(
+		props, S_LEGACY_BACKGROUND_OPACITY,
+		T_LEGACY_BACKGROUND_OPACITY, 0, 100, 1);
+	obs_property_int_set_suffix(p, "%");
+	set_legacy_background_visibility(
+		props, !text_ss || text_ss->overlay_preset == OverlayPreset::Legacy);
 
 	p = obs_properties_add_bool(props, S_READ_SINGLE_FILE,
 				    T_USE_SINGLE_FILE);

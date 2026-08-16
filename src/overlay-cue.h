@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 enum class OverlayCueValidation : uint8_t {
 	Valid,
@@ -14,6 +15,7 @@ enum class OverlayCueValidation : uint8_t {
 struct OverlayParsedCue {
 	std::string raw_text;
 	bool directive_present;
+	bool directive_valid;
 	std::string directive_value;
 	OverlayPreset effective_preset;
 	std::string renderable_content;
@@ -30,5 +32,9 @@ struct OverlayParsedCue {
 
 OverlayParsedCue overlay_parse_cue(const std::string &raw_text,
 				   OverlayPreset source_preset);
+OverlayParsedCue overlay_resolve_cue(const std::string &raw_text,
+				     OverlayPreset &active_preset);
+std::vector<OverlayParsedCue>
+overlay_resolve_cues(const std::vector<std::string> &raw_texts,
+			     OverlayPreset source_preset);
 bool overlay_cue_requires_full_canvas(const OverlayParsedCue &cue);
-

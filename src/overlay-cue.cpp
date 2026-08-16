@@ -43,15 +43,27 @@ std::vector<std::string> splitLines(const std::string &text)
 	return lines;
 }
 
-std::string joinLines(const std::vector<std::string> &lines, size_t begin)
+std::string joinLines(const std::vector<std::string> &lines, size_t begin,
+		      size_t end)
 {
 	std::string result;
-	for (size_t index = begin; index < lines.size(); ++index) {
+	for (size_t index = begin; index < end; ++index) {
 		if (!result.empty())
 			result.push_back('\n');
 		result += lines[index];
 	}
 	return result;
+}
+
+std::string normalizeBoundaries(const std::vector<std::string> &lines,
+				 size_t begin)
+{
+	while (begin < lines.size() && trim(lines[begin]).empty())
+		++begin;
+	size_t end = lines.size();
+	while (end > begin && trim(lines[end - 1]).empty())
+		--end;
+	return joinLines(lines, begin, end);
 }
 
 std::string oneLine(const std::string &text)
@@ -124,10 +136,10 @@ OverlayParsedCue overlay_parse_cue(const std::string &raw_text,
 	OverlayParsedCue cue = {};
 	cue.raw_text = raw_text;
 	cue.effective_preset = source_preset;
-	cue.renderable_content = raw_text;
 	cue.validation = OverlayCueValidation::Valid;
 
 	const std::vector<std::string> lines = splitLines(raw_text);
+	cue.renderable_content = normalizeBoundaries(lines, 0);
 	size_t first_nonempty = lines.size();
 	for (size_t index = 0; index < lines.size(); ++index) {
 		if (!trim(lines[index]).empty()) {
@@ -141,18 +153,22 @@ OverlayParsedCue overlay_parse_cue(const std::string &raw_text,
 	    beginsWithPresetDirective(lines[first_nonempty], directive_value)) {
 		cue.directive_present = true;
 		cue.directive_value = directive_value;
-		cue.renderable_content = joinLines(lines, first_nonempty + 1);
+		cue.renderable_content =
+			normalizeBoundaries(lines, first_nonempty + 1);
 		const std::string preset = lowercase(directive_value);
 		if (preset == "speaker") {
 			cue.effective_preset = OverlayPreset::Speaker;
+			cue.directive_valid = true;
 		} else if (preset == "quote") {
 			cue.effective_preset = OverlayPreset::Quote;
+			cue.directive_valid = true;
 		} else if (preset == "hymn") {
 			cue.effective_preset = OverlayPreset::HymnLyrics;
+			cue.directive_valid = true;
 		} else if (preset == "clear") {
 			cue.effective_preset = OverlayPreset::Clear;
+			cue.directive_valid = true;
 			cue.clear = true;
-			cue.renderable_content.clear();
 		} else {
 			cue.effective_preset = OverlayPreset::Invalid;
 			cue.renderable_content.clear();
@@ -206,6 +222,11 @@ OverlayParsedCue overlay_parse_cue(const std::string &raw_text,
 		}
 	} else if (cue.effective_preset == OverlayPreset::Clear) {
 		cue.clear = true;
+		if (!cue.renderable_content.empty()) {
+			cue.warning = cue.directive_present
+				? "Clear directive content will not be displayed; switch presets before adding text"
+				: "Clear cue content will not be displayed until another preset directive";
+		}
 		cue.renderable_content.clear();
 		cue.dock_label = "Clear";
 	} else {
@@ -213,6 +234,27 @@ OverlayParsedCue overlay_parse_cue(const std::string &raw_text,
 	}
 
 	return cue;
+}
+
+OverlayParsedCue overlay_resolve_cue(const std::string &raw_text,
+				     OverlayPreset &active_preset)
+{
+	OverlayParsedCue cue = overlay_parse_cue(raw_text, active_preset);
+	if (cue.directive_valid)
+		active_preset = cue.effective_preset;
+	return cue;
+}
+
+std::vector<OverlayParsedCue>
+overlay_resolve_cues(const std::vector<std::string> &raw_texts,
+			     OverlayPreset source_preset)
+{
+	std::vector<OverlayParsedCue> cues;
+	cues.reserve(raw_texts.size());
+	OverlayPreset active_preset = source_preset;
+	for (const std::string &raw_text : raw_texts)
+		cues.push_back(overlay_resolve_cue(raw_text, active_preset));
+	return cues;
 }
 
 bool overlay_cue_requires_full_canvas(const OverlayParsedCue &cue)

@@ -7,6 +7,9 @@
 #include <vector>
 
 #define S_OVERLAY_PRESET "overlay_preset"
+#define S_LEGACY_BACKGROUND_ENABLED "legacy_background_enabled"
+#define S_LEGACY_BACKGROUND_COLOR "legacy_background_color"
+#define S_LEGACY_BACKGROUND_OPACITY "legacy_background_opacity"
 
 #define OVERLAY_PRESET_LEGACY "legacy"
 #define OVERLAY_PRESET_HYMN_LYRICS "hymn_lyrics"
@@ -79,6 +82,12 @@ struct OverlayTextItem {
 	float font_size;
 };
 
+struct LegacyBackgroundSettings {
+	bool enabled;
+	uint32_t color;
+	uint8_t opacity_percent;
+};
+
 namespace overlay_style {
 constexpr uint32_t FALLBACK_CANVAS_WIDTH = 1920;
 constexpr uint32_t FALLBACK_CANVAS_HEIGHT = 1080;
@@ -139,6 +148,12 @@ OverlayPreset overlay_preset_from_settings(obs_data_t *settings);
 const char *overlay_preset_name(OverlayPreset preset);
 bool overlay_preset_is_modern(OverlayPreset preset);
 void overlay_set_default_preset(obs_data_t *settings);
+void overlay_set_default_legacy_background(obs_data_t *settings);
+LegacyBackgroundSettings
+overlay_legacy_background_from_settings(obs_data_t *settings,
+					OverlayPreset preset);
+float overlay_legacy_background_alpha(
+	const LegacyBackgroundSettings &background);
 
 OverlayCanvas overlay_resolve_canvas(uint32_t width, uint32_t height);
 OverlayCanvas overlay_current_canvas();

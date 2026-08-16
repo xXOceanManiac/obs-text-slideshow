@@ -84,6 +84,9 @@ using std::vector;
 #define T_OVERLAY_PRESET_SPEAKER T_SS_("OverlayPreset.Speaker")
 #define T_OVERLAY_PRESET_QUOTE T_SS_("OverlayPreset.Quote")
 #define T_HYMN_HELP T_SS_("HymnHelp")
+#define T_LEGACY_BACKGROUND_ENABLE T_SS_("LegacyBackground.Enable")
+#define T_LEGACY_BACKGROUND_COLOR T_SS_("LegacyBackground.Color")
+#define T_LEGACY_BACKGROUND_OPACITY T_SS_("LegacyBackground.Opacity")
 
 #define T_USE_SINGLE_FILE T_SS_("ReadFromSingleFile")
 #define T_USE_CUSTOM_DELIM T_SS_("UseCustomDelim")
@@ -114,6 +117,9 @@ struct text_data {
 	OverlayPreset overlay_preset;
 	uint32_t canvas_width;
 	uint32_t canvas_height;
+	bool legacy_background_enabled;
+	uint32_t legacy_background_color;
+	uint8_t legacy_background_opacity;
 };
 
 enum behavior {

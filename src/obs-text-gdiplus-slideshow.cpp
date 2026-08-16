@@ -214,8 +214,11 @@ static obs_source_t *create_gdiplus_legacy(
 
 	obs_data_set_uint32(settings, S_BKCOLOR,
 			    obs_data_get_uint32(text_ss_settings, S_BKCOLOR));
-	obs_data_set_uint32(settings, S_BKOPACITY,
-			    obs_data_get_uint32(text_ss_settings, S_BKOPACITY));
+	obs_data_set_uint32(
+		settings, S_BKOPACITY,
+		obs_data_get_bool(text_ss_settings, S_LEGACY_BACKGROUND_ENABLED)
+			? 0
+			: obs_data_get_uint32(text_ss_settings, S_BKOPACITY));
 
 	source = obs_source_create_private("text_gdiplus", text, settings);
 
