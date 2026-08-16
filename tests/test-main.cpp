@@ -947,6 +947,49 @@ void testCueTransitionDimensions()
 	      "Clear participates in automatic index advancement instead of ending");
 }
 
+void testInheritedHymnBoundaryRegression()
+{
+	const auto path = writeFixture(
+		"inherited-hymn-regression.txt",
+		"David A. Bednar\n"
+		"Of the Quorum of the Twelve Apostles\n\n"
+		"@preset hymn\n"
+		"His house shall there be reared,\n"
+		"His glory to display,\n\n"
+		"And people shall be gathered there\n"
+		"To sing the songs of Zion.\n\n"
+		"There is beauty all around\n"
+		"When there's love at home.\n\n"
+		"@preset clear\n");
+	std::vector<char *> entries;
+	load_text_from_file(entries, path.string().c_str());
+	check(entries.size() == 5,
+	      "reported inherited-Hymn fixture splits into five cues");
+	if (entries.size() == 5) {
+		check(std::string(entries[2]) ==
+			      "And people shall be gathered there\n"
+			      "To sing the songs of Zion.",
+		      "default delimiter splitting does not inject the reported newline");
+		const OverlayParsedCue inherited = overlay_parse_cue(
+			entries[2], OverlayPreset::Speaker);
+		check(inherited.effective_preset == OverlayPreset::HymnLyrics,
+		      "an untagged cue after @preset hymn inherits Hymn");
+	}
+	freeTexts(entries);
+	std::filesystem::remove(path);
+
+	const OverlayParsedCue bounded = overlay_parse_cue(
+		" \r\nAnd people shall be gathered there\r\n"
+		"To sing the songs of Zion.\r\n\t",
+		OverlayPreset::HymnLyrics);
+	check(bounded.renderable_content ==
+		      "And people shall be gathered there\n"
+		      "To sing the songs of Zion.",
+	      "renderable content removes only boundary-empty lines");
+	check(bounded.hymn_visual_line_count == 2,
+	      "boundary whitespace cannot become a visible Hymn line");
+}
+
 } // namespace
 
 int main()
@@ -969,6 +1012,7 @@ int main()
 	testCuePresetContent();
 	testCueInputModesAndPersistence();
 	testCueTransitionDimensions();
+	testInheritedHymnBoundaryRegression();
 
 	if (failures != 0) {
 		std::cerr << failures << " test assertion(s) failed\n";
