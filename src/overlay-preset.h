@@ -18,6 +18,8 @@ enum class OverlayPreset : uint8_t {
 	HymnLyrics,
 	Speaker,
 	Quote,
+	Clear,
+	Invalid,
 };
 
 enum class OverlayTextRole : uint8_t {

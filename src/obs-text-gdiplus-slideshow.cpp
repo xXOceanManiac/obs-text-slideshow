@@ -271,12 +271,14 @@ static obs_source_t *create_gdiplus_overlay_text(
 }
 
 static obs_source_t *create_gdiplus(const char *file_path, const char *text,
+				    OverlayPreset overlay_preset,
+				    OverlayCanvas canvas,
 				    obs_data_t *text_ss_settings)
 {
-	if (!overlay_preset_is_modern(
-		    overlay_preset_from_settings(text_ss_settings)))
+	if (!overlay_preset_is_modern(overlay_preset))
 		return create_gdiplus_legacy(file_path, text, text_ss_settings);
-	return overlay_create_slide_source(file_path, text, text_ss_settings,
+	return overlay_create_slide_source(text, overlay_preset, canvas,
+					   text_ss_settings,
 					   create_gdiplus_overlay_text);
 }
 

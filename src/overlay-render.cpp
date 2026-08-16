@@ -9,6 +9,16 @@
 
 namespace {
 
+constexpr char OVERLAY_STATE_SOURCE_ID[] =
+	"obs-text-slideshow-overlay-state";
+constexpr char S_STATE_PRESET[] = "preset";
+constexpr char S_STATE_WIDTH[] = "width";
+constexpr char S_STATE_HEIGHT[] = "height";
+
+struct OverlayStateSource {
+	OverlayLayout layout;
+};
+
 struct OverlayPoint {
 	float x;
 	float y;
@@ -187,31 +197,91 @@ void placeTextSource(obs_scene_t *scene, obs_source_t *source,
 	obs_sceneitem_set_bounds_type(scene_item, OBS_BOUNDS_NONE);
 }
 
+const char *overlayStateName(void *)
+{
+	return "Text Slideshow Overlay State";
+}
+
+void *overlayStateCreate(obs_data_t *settings, obs_source_t *)
+{
+	const auto preset = static_cast<OverlayPreset>(
+		obs_data_get_int(settings, S_STATE_PRESET));
+	const OverlayCanvas canvas = {
+		static_cast<uint32_t>(obs_data_get_int(settings, S_STATE_WIDTH)),
+		static_cast<uint32_t>(obs_data_get_int(settings, S_STATE_HEIGHT)),
+	};
+	return new OverlayStateSource{
+		overlay_calculate_layout(preset, canvas),
+	};
+}
+
+void overlayStateDestroy(void *data)
+{
+	delete static_cast<OverlayStateSource *>(data);
+}
+
+uint32_t overlayStateWidth(void *data)
+{
+	return static_cast<OverlayStateSource *>(data)->layout.canvas.width;
+}
+
+uint32_t overlayStateHeight(void *data)
+{
+	return static_cast<OverlayStateSource *>(data)->layout.canvas.height;
+}
+
+void overlayStateRender(void *data, gs_effect_t *)
+{
+	overlay_render_banner(
+		static_cast<OverlayStateSource *>(data)->layout);
+}
+
+obs_source_t *createOverlayStateSource(OverlayPreset preset,
+				       OverlayCanvas canvas)
+{
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_int(settings, S_STATE_PRESET,
+			 static_cast<long long>(preset));
+	obs_data_set_int(settings, S_STATE_WIDTH, canvas.width);
+	obs_data_set_int(settings, S_STATE_HEIGHT, canvas.height);
+	obs_source_t *source = obs_source_create_private(
+		OVERLAY_STATE_SOURCE_ID, nullptr, settings);
+	obs_data_release(settings);
+	return source;
+}
+
 } // namespace
 
+void overlay_register_state_source()
+{
+	obs_source_info info = {};
+	info.id = OVERLAY_STATE_SOURCE_ID;
+	info.type = OBS_SOURCE_TYPE_INPUT;
+	info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW |
+			    OBS_SOURCE_CAP_DISABLED;
+	info.get_name = overlayStateName;
+	info.create = overlayStateCreate;
+	info.destroy = overlayStateDestroy;
+	info.get_width = overlayStateWidth;
+	info.get_height = overlayStateHeight;
+	info.video_render = overlayStateRender;
+	obs_register_source(&info);
+}
+
 obs_source_t *overlay_create_slide_source(
-	const char *file_path, const char *text, obs_data_t *slideshow_settings,
+	const char *text, OverlayPreset preset, OverlayCanvas canvas,
+	obs_data_t *slideshow_settings,
 	OverlayTextSourceFactory text_source_factory)
 {
 	if (!slideshow_settings || !text_source_factory)
 		return nullptr;
 
-	const OverlayPreset preset =
-		overlay_preset_from_settings(slideshow_settings);
 	if (!overlay_preset_is_modern(preset))
 		return nullptr;
 
-	const OverlayLayout layout =
-		overlay_calculate_layout(preset, overlay_current_canvas());
-	char *file_text = nullptr;
-	const char *resolved_text = text;
-	if (!resolved_text && file_path && *file_path) {
-		file_text = os_quick_read_utf8_file(file_path);
-		resolved_text = file_text;
-	}
+	const OverlayLayout layout = overlay_calculate_layout(preset, canvas);
 	const OverlayContent content = overlay_interpret_content(
-		preset, resolved_text ? resolved_text : "");
-	bfree(file_text);
+		preset, text ? text : "");
 	const std::vector<OverlayTextItem> items =
 		overlay_build_text_items(preset, content, layout);
 
@@ -222,6 +292,17 @@ obs_source_t *overlay_create_slide_source(
 	obs_scene_t *scene = obs_scene_create_private(nullptr);
 	if (!scene)
 		return nullptr;
+
+	/* This transparent full-canvas child owns the complete cue background.
+	 * It keeps Clear and invalid cues navigable and ensures transitions act on
+	 * the banner and text as one atomic overlay state. */
+	obs_source_t *state_source = createOverlayStateSource(preset, layout.canvas);
+	if (!state_source) {
+		obs_scene_release(scene);
+		return nullptr;
+	}
+	obs_scene_add(scene, state_source);
+	obs_source_release(state_source);
 
 	for (const OverlayTextItem &item : items) {
 		obs_source_t *text_source =

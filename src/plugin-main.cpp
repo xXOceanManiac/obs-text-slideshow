@@ -23,6 +23,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "plugin-macros.generated.h"
 #include "obs-text-slideshow-dock.h"
+#include "overlay-render.h"
 
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
@@ -55,6 +56,7 @@ bool obs_module_load(void)
 
 	// OBS owns the content widget after successful registration.
 	text_slideshow_dock = dock;
+	overlay_register_state_source();
 	load_text_freetype2_slideshow();
 #ifdef _WIN32
 	load_text_gdiplus_slideshow();

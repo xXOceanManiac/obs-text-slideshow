@@ -308,6 +308,10 @@ const char *overlay_preset_name(OverlayPreset preset)
 		return OVERLAY_PRESET_SPEAKER;
 	case OverlayPreset::Quote:
 		return OVERLAY_PRESET_QUOTE;
+	case OverlayPreset::Clear:
+		return "clear";
+	case OverlayPreset::Invalid:
+		return "invalid";
 	case OverlayPreset::Legacy:
 	default:
 		return OVERLAY_PRESET_LEGACY;
@@ -352,7 +356,8 @@ OverlayLayout overlay_calculate_layout(OverlayPreset preset,
 	OverlayLayout layout = {preset, canvas, {}, {}, {}, {}, width, width,
 				width, width, 0.0f};
 
-	if (preset == OverlayPreset::Legacy)
+	if (preset == OverlayPreset::Legacy || preset == OverlayPreset::Clear ||
+	    preset == OverlayPreset::Invalid)
 		return layout;
 
 	if (preset == OverlayPreset::HymnLyrics) {

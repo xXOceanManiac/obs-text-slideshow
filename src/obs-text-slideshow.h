@@ -83,6 +83,7 @@ using std::vector;
 #define T_OVERLAY_PRESET_HYMN_LYRICS T_SS_("OverlayPreset.HymnLyrics")
 #define T_OVERLAY_PRESET_SPEAKER T_SS_("OverlayPreset.Speaker")
 #define T_OVERLAY_PRESET_QUOTE T_SS_("OverlayPreset.Quote")
+#define T_HYMN_HELP T_SS_("HymnHelp")
 
 #define T_USE_SINGLE_FILE T_SS_("ReadFromSingleFile")
 #define T_USE_CUSTOM_DELIM T_SS_("UseCustomDelim")
@@ -108,6 +109,7 @@ using std::vector;
 struct text_data {
 	char *file_path;
 	char *text;
+	char *dock_label;
 	obs_source_t *source;
 	OverlayPreset overlay_preset;
 	uint32_t canvas_width;
@@ -147,7 +149,8 @@ struct text_slideshow {
 	uint32_t cx;
 	uint32_t cy;
 	OverlayPreset overlay_preset;
-	OverlayLayout overlay_layout;
+	OverlayCanvas overlay_canvas;
+	bool full_canvas;
 
 	bool dock_can_get_texts;
 	pthread_cond_t dock_get_texts;
@@ -171,6 +174,8 @@ struct text_slideshow {
 };
 
 typedef obs_source_t *(*text_source_create)(const char *path, const char *text,
+					    OverlayPreset overlay_preset,
+					    OverlayCanvas canvas,
 					    obs_data_t *text_ss_settings);
 typedef void (*set_text_alignment)(obs_source_t *transition,
 				   obs_data_t *text_ss_settings);
