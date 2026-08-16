@@ -126,3 +126,4 @@ When Custom Delimiter is enabled, the existing parser instead requires the confi
 - `d8ad801` — `feat: support per-slide overlay preset cues`
 - `2399638` — `test: cover mixed overlay cue parsing and composition`
 - `85cd654` — `fix: keep cue parser analyzer-clean`
+- `2f189ba` — `test: strengthen cue lifecycle and help contracts`
