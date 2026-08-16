@@ -22,7 +22,10 @@ target_include_directories(
 )
 target_link_libraries(obs-text-slideshow-tests PRIVATE OBS::libobs)
 target_compile_definitions(
-  obs-text-slideshow-tests PRIVATE TEST_SCRATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}/test-scratch"
+  obs-text-slideshow-tests
+  PRIVATE
+    TEST_PROJECT_DIR="${CMAKE_SOURCE_DIR}"
+    TEST_SCRATCH_DIR="${CMAKE_CURRENT_BINARY_DIR}/test-scratch"
 )
 
 add_test(NAME obs-text-slideshow-logic COMMAND obs-text-slideshow-tests)
@@ -49,4 +52,12 @@ add_test(
     "${CMAKE_COMMAND}"
     -DPROJECT_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/..
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check-overlay-integration.cmake"
+)
+
+add_test(
+  NAME obs-text-slideshow-readme-contract
+  COMMAND
+    "${CMAKE_COMMAND}"
+    -DPROJECT_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/..
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check-readme.cmake"
 )

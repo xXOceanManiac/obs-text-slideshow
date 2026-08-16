@@ -12,6 +12,9 @@ set(
   "SlideShow.OverlayPreset.Speaker="
   "SlideShow.OverlayPreset.Quote="
   "SlideShow.HymnHelp="
+  "SlideShow.LegacyBackground.Enable="
+  "SlideShow.LegacyBackground.Color="
+  "SlideShow.LegacyBackground.Opacity="
 )
 
 foreach(locale_file IN LISTS locale_files)

@@ -36,8 +36,18 @@ require_contains(
 )
 require_contains(
   "${slideshow}"
-  "overlay_parse_cue(raw_text, source_preset)"
+  "overlay_resolve_cue(raw_text, *active_preset)"
   "all input modes do not use the shared platform-independent cue parser"
+)
+require_contains(
+  "${cue_parser}"
+  "active_preset = cue.effective_preset;"
+  "valid directives do not persist in the shared sequential resolver"
+)
+require_contains(
+  "${cue_parser}"
+  "normalizeBoundaries(lines"
+  "delimiter-related cue boundary lines are not normalized centrally"
 )
 require_absent(
   "${slideshow}"
@@ -68,6 +78,36 @@ require_contains(
   "${slideshow}"
   "OBS_TEXT_INFO"
   "the Hymn formatting help is not presented as informational text"
+)
+require_contains(
+  "${slideshow}"
+  "overlay_set_default_legacy_background(settings);"
+  "Legacy background defaults are not serialized at source level"
+)
+require_contains(
+  "${slideshow}"
+  "obs_properties_add_bool(props, S_LEGACY_BACKGROUND_ENABLED"
+  "the Legacy background enable property is missing"
+)
+require_contains(
+  "${slideshow}"
+  "obs_properties_add_color(props, S_LEGACY_BACKGROUND_COLOR"
+  "the Legacy background color property is missing"
+)
+require_contains(
+  "${slideshow}"
+  "S_LEGACY_BACKGROUND_OPACITY"
+  "the Legacy background opacity property is missing"
+)
+require_contains(
+  "${slideshow}"
+  "if (new_source && background.enabled)"
+  "disabled Legacy sources no longer remain on the exact native source path"
+)
+require_contains(
+  "${slideshow}"
+  "overlay_create_legacy_background_source("
+  "enabled Legacy cues do not use the shared background compositor"
 )
 
 foreach(platform IN ITEMS freetype gdiplus)
@@ -152,6 +192,41 @@ require_contains(
   "${renderer}"
   "OBS_SOURCE_CAP_DISABLED"
   "the internal overlay-state source is exposed as an operator source type"
+)
+require_contains(
+  "${renderer}"
+  "obs-text-slideshow-legacy-background"
+  "the shared Legacy background source is not registered"
+)
+require_contains(
+  "${renderer}"
+  "drawRectangle(0.0f, 0.0f, static_cast<float>(width)"
+  "the Legacy background does not cover the native text output bounds"
+)
+require_contains(
+  "${renderer}"
+  "obs_source_video_render(background->child);"
+  "Legacy text is not rendered above its background"
+)
+require_contains(
+  "${renderer}"
+  "return obs_source_get_width("
+  "the Legacy wrapper can change the native source width"
+)
+require_contains(
+  "${renderer}"
+  "return obs_source_get_height("
+  "the Legacy wrapper can change the native source height"
+)
+require_contains(
+  "${renderer}"
+  "obs_source_release(background->child);"
+  "the Legacy wrapper leaks its native child reference"
+)
+require_contains(
+  "${gdiplus}"
+  "S_LEGACY_BACKGROUND_ENABLED"
+  "GDI+ does not disable its pre-existing native background under the shared wrapper"
 )
 require_contains(
   "${cue_parser}"

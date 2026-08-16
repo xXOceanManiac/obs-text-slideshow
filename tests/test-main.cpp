@@ -825,8 +825,9 @@ void testCuePresetContent()
 		"@preset clear\ntext that must not air", OverlayPreset::Speaker);
 	check(clear.clear && clear.renderable_content.empty() &&
 		      clear.dock_label == "Clear" &&
+		      !clear.warning.empty() &&
 		      overlay_cue_requires_full_canvas(clear),
-	      "Clear is a navigable full-canvas cue with no rendered content");
+	      "Clear is a navigable full-canvas cue that suppresses and warns about content");
 	const OverlayLayout clear_layout = overlay_calculate_layout(
 		OverlayPreset::Clear, {1920, 1080});
 	check(clear_layout.canvas.width == 1920 &&
@@ -970,8 +971,12 @@ void testInheritedHymnBoundaryRegression()
 			      "And people shall be gathered there\n"
 			      "To sing the songs of Zion.",
 		      "default delimiter splitting does not inject the reported newline");
-		const OverlayParsedCue inherited = overlay_parse_cue(
-			entries[2], OverlayPreset::Speaker);
+		std::vector<std::string> raw_entries;
+		for (const char *entry : entries)
+			raw_entries.emplace_back(entry);
+		const std::vector<OverlayParsedCue> cues =
+			overlay_resolve_cues(raw_entries, OverlayPreset::Speaker);
+		const OverlayParsedCue &inherited = cues[2];
 		check(inherited.effective_preset == OverlayPreset::HymnLyrics,
 		      "an untagged cue after @preset hymn inherits Hymn");
 	}
@@ -988,6 +993,257 @@ void testInheritedHymnBoundaryRegression()
 	      "renderable content removes only boundary-empty lines");
 	check(bounded.hymn_visual_line_count == 2,
 	      "boundary whitespace cannot become a visible Hymn line");
+	const OverlayLayout layout = overlay_calculate_layout(
+		OverlayPreset::HymnLyrics, {1920, 1080});
+	const auto bounded_items = overlay_build_text_items(
+		OverlayPreset::HymnLyrics, {bounded.renderable_content, {}},
+		layout);
+	check(countTextRole(bounded_items, OverlayTextRole::Lyrics) == 2,
+	      "normalized inherited Hymn creates exactly two native lyric children");
+}
+
+void testSequentialPresetResolver()
+{
+	const std::vector<std::string> raw = {
+		"David A. Bednar\nOf the Quorum of the Twelve Apostles",
+		"@preset quote\nA quoted thought.\n— Attribution",
+		"A second inherited quotation.",
+		"@preset hymn\nFirst hymn line\nSecond hymn line",
+		"Inherited hymn line one\nInherited hymn line two",
+		"@preset clear",
+		"content suppressed while Clear remains active",
+		"@preset unknown\ncontent must not air",
+		"still suppressed after the invalid directive",
+		"@preset speaker\nA New Speaker\nA New Detail",
+	};
+	const std::vector<OverlayParsedCue> cues =
+		overlay_resolve_cues(raw, OverlayPreset::Speaker);
+	const std::vector<OverlayPreset> expected = {
+		OverlayPreset::Speaker, OverlayPreset::Quote,
+		OverlayPreset::Quote, OverlayPreset::HymnLyrics,
+		OverlayPreset::HymnLyrics, OverlayPreset::Clear,
+		OverlayPreset::Clear, OverlayPreset::Invalid,
+		OverlayPreset::Clear, OverlayPreset::Speaker,
+	};
+	check(cues.size() == expected.size(),
+	      "sequential resolver retains every navigable cue");
+	for (size_t index = 0; index < cues.size() && index < expected.size();
+	     ++index) {
+		check(cues[index].effective_preset == expected[index],
+		      "multiple switches resolve deterministically in slideshow order");
+	}
+	check(cues[0].effective_preset == OverlayPreset::Speaker,
+	      "source-level preset applies before the first directive");
+	check(cues[2].effective_preset == OverlayPreset::Quote,
+	      "a valid directive persists to an untagged cue");
+	check(cues[4].effective_preset == OverlayPreset::HymnLyrics,
+	      "direct row selection observes the pre-resolved inherited preset");
+	const size_t previous = slideshow_previous_index(5, cues.size());
+	check(previous == 4 &&
+		      cues[previous].effective_preset == OverlayPreset::HymnLyrics,
+	      "Previous navigation uses the same resolved preset");
+	const size_t looped = slideshow_next_index(cues.size() - 1, cues.size());
+	check(looped == 0 &&
+		      cues[looped].effective_preset == OverlayPreset::Speaker,
+	      "looping restores the source-level starting preset");
+	check(cues[6].clear && !cues[6].warning.empty(),
+	      "Clear persists and suppresses untagged content with a warning");
+	check(cues[7].validation == OverlayCueValidation::InvalidDirective &&
+		      cues[8].effective_preset == OverlayPreset::Clear,
+	      "an invalid directive does not mutate the last valid preset");
+
+	const std::vector<OverlayParsedCue> missing = overlay_resolve_cues(
+		{"@preset hymn\nLine", "@preset\nHidden", "Inherited line"},
+		OverlayPreset::Speaker);
+	check(missing[1].effective_preset == OverlayPreset::Invalid &&
+		      missing[2].effective_preset == OverlayPreset::HymnLyrics,
+	      "a missing directive name does not mutate the active preset");
+
+	const std::vector<OverlayParsedCue> reloaded =
+		overlay_resolve_cues(raw, OverlayPreset::Speaker);
+	check(reloaded.size() == cues.size() &&
+		      reloaded[4].effective_preset == cues[4].effective_preset &&
+		      reloaded[8].effective_preset == cues[8].effective_preset,
+	      "reload recomputes the same state from the beginning");
+
+	const std::vector<OverlayParsedCue> no_directives = overlay_resolve_cues(
+		{"First", "Second", "Third"}, OverlayPreset::Quote);
+	check(std::all_of(no_directives.begin(), no_directives.end(),
+			  [](const OverlayParsedCue &cue) {
+				  return cue.effective_preset ==
+					 OverlayPreset::Quote;
+			  }),
+	      "slideshows without directives preserve source-level behavior");
+}
+
+void testSequentialResolverInputModes()
+{
+	const std::vector<OverlayParsedCue> manual = overlay_resolve_cues(
+		{"Manual speaker", "@preset hymn\nLine one\nLine two",
+		 "Inherited one\nInherited two"},
+		OverlayPreset::Speaker);
+	check(manual[0].effective_preset == OverlayPreset::Speaker &&
+		      manual[2].effective_preset == OverlayPreset::HymnLyrics,
+	      "manual entries share persistent preset resolution");
+
+	const auto custom_path = writeFixture(
+		"persistent-custom.txt",
+		"Initial\r\n*\r\n@PRESET HYMN\r\nOne\r\nTwo\r\n*\r\n"
+		"  \r\nThree\r\nFour\r\n\t");
+	std::vector<char *> custom_entries;
+	load_text_from_file(custom_entries, custom_path.string().c_str(), "*");
+	std::vector<std::string> custom_raw;
+	for (const char *entry : custom_entries)
+		custom_raw.emplace_back(entry);
+	const auto custom =
+		overlay_resolve_cues(custom_raw, OverlayPreset::Speaker);
+	check(custom.size() == 3 &&
+		      custom[2].effective_preset == OverlayPreset::HymnLyrics &&
+		      custom[2].renderable_content == "Three\nFour" &&
+		      custom[2].hymn_visual_line_count == 2,
+	      "custom delimiter, CRLF, and cue-boundary whitespace resolve cleanly");
+	freeTexts(custom_entries);
+	std::filesystem::remove(custom_path);
+
+	const auto multi_one = writeFixture(
+		"persistent-one.txt", "@preset hymn\nFile one A\nFile one B\n");
+	const auto multi_two = writeFixture(
+		"persistent-two.txt", "\nFile two A\nFile two B\n\t\n");
+	char *one = os_quick_read_utf8_file(multi_one.string().c_str());
+	char *two = os_quick_read_utf8_file(multi_two.string().c_str());
+	const auto multiple = overlay_resolve_cues(
+		{one ? one : "", two ? two : ""}, OverlayPreset::Speaker);
+	check(multiple.size() == 2 &&
+		      multiple[1].effective_preset == OverlayPreset::HymnLyrics &&
+		      multiple[1].renderable_content ==
+			      "File two A\nFile two B" &&
+		      multiple[1].hymn_visual_line_count == 2,
+	      "multiple-file input inherits state and removes EOF boundary lines");
+	bfree(one);
+	bfree(two);
+	std::filesystem::remove(multi_one);
+	std::filesystem::remove(multi_two);
+}
+
+void testHymnLineCardinality()
+{
+	const OverlayLayout layout = overlay_calculate_layout(
+		OverlayPreset::HymnLyrics, {1920, 1080});
+	const OverlayParsedCue one = overlay_parse_cue(
+		"\n\t\nOne centered line\n \n", OverlayPreset::HymnLyrics);
+	const auto one_items = overlay_build_text_items(
+		OverlayPreset::HymnLyrics, {one.renderable_content, {}}, layout);
+	check(one.hymn_visual_line_count == 1 && one_items.size() == 1,
+	      "one-line inherited Hymn creates exactly one lyric child");
+	if (one_items.size() == 1) {
+		const float item_center = one_items[0].bounds.y +
+			one_items[0].bounds.height * 0.5f;
+		const float safe_center =
+			layout.primary_text.y + layout.primary_text.height * 0.5f;
+		check(nearlyEqual(item_center, safe_center),
+		      "one-line Hymn remains vertically centered");
+	}
+
+	const OverlayParsedCue two = overlay_parse_cue(
+		" \nFirst visible line\nSecond visible line\n\t",
+		OverlayPreset::HymnLyrics);
+	const auto two_items = overlay_build_text_items(
+		OverlayPreset::HymnLyrics, {two.renderable_content, {}}, layout);
+	check(two.hymn_visual_line_count == 2 && two_items.size() == 2,
+	      "two-line inherited Hymn creates exactly two lyric children");
+	check(two.renderable_content ==
+		      "First visible line\nSecond visible line",
+	      "normalization preserves the intentional line break inside Hymn");
+}
+
+void testLegacyBackgroundSettings()
+{
+	obs_data_t *settings = obs_data_create();
+	overlay_set_default_legacy_background(settings);
+	LegacyBackgroundSettings background =
+		overlay_legacy_background_from_settings(settings,
+						OverlayPreset::Legacy);
+	check(!background.enabled && background.color == 0x000000 &&
+		      background.opacity_percent == 50 &&
+		      nearlyEqual(overlay_legacy_background_alpha(background),
+				  0.0f),
+	      "Legacy background defaults disabled without changing old rendering");
+
+	obs_data_set_bool(settings, S_LEGACY_BACKGROUND_ENABLED, true);
+	obs_data_set_int(settings, S_LEGACY_BACKGROUND_COLOR, 0x005175);
+	obs_data_set_int(settings, S_LEGACY_BACKGROUND_OPACITY, 0);
+	background = overlay_legacy_background_from_settings(
+		settings, OverlayPreset::Legacy);
+	check(background.enabled && background.color == 0x005175 &&
+		      nearlyEqual(overlay_legacy_background_alpha(background),
+				  0.0f),
+	      "enabled zero-opacity Legacy background is fully transparent");
+	obs_data_set_int(settings, S_LEGACY_BACKGROUND_OPACITY, 100);
+	background = overlay_legacy_background_from_settings(
+		settings, OverlayPreset::Legacy);
+	check(background.opacity_percent == 100 &&
+		      nearlyEqual(overlay_legacy_background_alpha(background),
+				  1.0f),
+	      "full-opacity Legacy background is fully opaque");
+	obs_data_set_int(settings, S_LEGACY_BACKGROUND_OPACITY, -25);
+	check(overlay_legacy_background_from_settings(
+		      settings, OverlayPreset::Legacy)
+		      .opacity_percent == 0,
+	      "Legacy background opacity clamps below zero");
+	obs_data_set_int(settings, S_LEGACY_BACKGROUND_OPACITY, 150);
+	check(overlay_legacy_background_from_settings(
+		      settings, OverlayPreset::Legacy)
+		      .opacity_percent == 100,
+	      "Legacy background opacity clamps above one hundred");
+
+	const LegacyBackgroundSettings modern =
+		overlay_legacy_background_from_settings(settings,
+						OverlayPreset::Speaker);
+	check(!modern.enabled && modern.color == 0 &&
+		      modern.opacity_percent == 0,
+	      "Legacy background settings never apply to modern cues");
+
+	obs_data_set_int(settings, S_LEGACY_BACKGROUND_OPACITY, 63);
+	const char *json = obs_data_get_json(settings);
+	obs_data_t *reloaded = obs_data_create_from_json(json);
+	const LegacyBackgroundSettings persisted =
+		overlay_legacy_background_from_settings(reloaded,
+						OverlayPreset::Legacy);
+	check(persisted.enabled && persisted.color == 0x005175 &&
+		      persisted.opacity_percent == 63,
+	      "Legacy background color and opacity survive serialization/reload");
+	obs_data_release(reloaded);
+	obs_data_release(settings);
+}
+
+void testReadmeMixedExample()
+{
+	const std::filesystem::path path =
+		std::filesystem::path(TEST_PROJECT_DIR) / "tests" / "fixtures" /
+		"readme-mixed-example.txt";
+	std::vector<char *> entries;
+	load_text_from_file(entries, path.string().c_str());
+	std::vector<std::string> raw;
+	for (const char *entry : entries)
+		raw.emplace_back(entry);
+	const auto cues = overlay_resolve_cues(raw, OverlayPreset::Speaker);
+	const std::vector<OverlayPreset> expected = {
+		OverlayPreset::Speaker, OverlayPreset::Clear, OverlayPreset::Quote,
+		OverlayPreset::Clear, OverlayPreset::HymnLyrics,
+		OverlayPreset::HymnLyrics, OverlayPreset::HymnLyrics,
+		OverlayPreset::Clear,
+	};
+	check(cues.size() == expected.size(),
+	      "README mixed example parses into eight documented cues");
+	for (size_t index = 0; index < cues.size() && index < expected.size();
+	     ++index) {
+		check(cues[index].effective_preset == expected[index],
+		      "README mixed example resolves to its documented preset sequence");
+	}
+	check(cues.size() >= 7 && cues[5].hymn_visual_line_count == 2 &&
+		      cues[6].hymn_visual_line_count == 2,
+	      "README inherited Hymn cues contain exactly two visible lines");
+	freeTexts(entries);
 }
 
 } // namespace
@@ -1013,6 +1269,11 @@ int main()
 	testCueInputModesAndPersistence();
 	testCueTransitionDimensions();
 	testInheritedHymnBoundaryRegression();
+	testSequentialPresetResolver();
+	testSequentialResolverInputModes();
+	testHymnLineCardinality();
+	testLegacyBackgroundSettings();
+	testReadmeMixedExample();
 
 	if (failures != 0) {
 		std::cerr << failures << " test assertion(s) failed\n";
