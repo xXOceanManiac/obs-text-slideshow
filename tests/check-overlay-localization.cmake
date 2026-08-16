@@ -23,3 +23,14 @@ foreach(locale_file IN LISTS locale_files)
     endif()
   endforeach()
 endforeach()
+
+file(READ "${PROJECT_SOURCE_DIR}/data/locale/en-US.ini" english_locale)
+string(
+  FIND
+  "${english_locale}"
+  "SlideShow.HymnHelp=\"Hymn slides are designed for one or two visible lyric lines. Put additional lyrics in the next slide.\""
+  hymn_help_position
+)
+if(hymn_help_position EQUAL -1)
+  message(FATAL_ERROR "English Hymn help text does not match the operator contract")
+endif()

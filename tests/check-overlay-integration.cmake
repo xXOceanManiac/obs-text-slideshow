@@ -59,6 +59,16 @@ require_contains(
   "data.dock_label"
   "the dock does not receive cue-aware operator labels"
 )
+require_contains(
+  "${slideshow}"
+  "obs_properties_add_text(props, \"hymn_slide_help\", T_HYMN_HELP"
+  "the source properties do not expose localized Hymn formatting help"
+)
+require_contains(
+  "${slideshow}"
+  "OBS_TEXT_INFO"
+  "the Hymn formatting help is not presented as informational text"
+)
 
 foreach(platform IN ITEMS freetype gdiplus)
   require_contains(
@@ -127,6 +137,16 @@ require_contains(
   "${renderer}"
   "obs_scene_add(scene, state_source);"
   "the banner/transparent state is not composed inside each transitioning cue"
+)
+require_contains(
+  "${renderer}"
+  "obs_source_release(state_source);"
+  "the internal full-canvas child reference can accumulate across rebuilds"
+)
+require_contains(
+  "${renderer}"
+  "obs_scene_release(scene);"
+  "private cue scenes are not released after their source reference is retained"
 )
 require_contains(
   "${renderer}"
