@@ -18,7 +18,12 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
+#include <QFontDatabase>
+#include <QString>
+#include <algorithm>
+#include <cmath>
 #include "obs-text-slideshow.h"
+#include "overlay-render.h"
 #include "files.h"
 
 #define TEXT_GDIPLUS_SS_ID "text-gdiplus-slideshow"
@@ -43,6 +48,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #define S_OUTLINE_SIZE "outline_size"
 #define S_OUTLINE_COLOR "outline_color"
 #define S_OUTLINE_OPACITY "outline_opacity"
+#define S_DROP_SHADOW "drop_shadow"
 #define S_CHATLOG_MODE "chatlog"
 #define S_CHATLOG_LINES "chatlog_lines"
 #define S_EXTENTS "extents"
@@ -115,11 +121,37 @@ static const char *gdiplus_getname(void *unused)
 	return obs_module_text("TextGdiplusSlideshow");
 }
 
+static const char *modern_font_style(OverlayFontWeight weight)
+{
+	switch (weight) {
+	case OverlayFontWeight::Medium:
+		return "Medium";
+	case OverlayFontWeight::Semibold:
+		return "Semibold";
+	case OverlayFontWeight::Regular:
+	default:
+		return "Regular";
+	}
+}
+
+static uint32_t modern_font_flags(OverlayFontWeight weight)
+{
+	return weight == OverlayFontWeight::Semibold ? OBS_FONT_BOLD : 0;
+}
+
+static const char *modern_font_face()
+{
+	const char *primary = overlay_style::WINDOWS_FONT_FACE;
+	return QFontDatabase::hasFamily(QString::fromUtf8(primary))
+		? primary
+		: overlay_style::WINDOWS_FONT_FALLBACK;
+}
+
 #define obs_data_get_uint32 (uint32_t) obs_data_get_int
 #define obs_data_set_uint32 obs_data_set_int
 
-static obs_source_t *create_gdiplus(const char *file_path, const char *text,
-				    obs_data_t *text_ss_settings)
+static obs_source_t *create_gdiplus_legacy(
+	const char *file_path, const char *text, obs_data_t *text_ss_settings)
 {
 	obs_data_t *settings = obs_data_create();
 	obs_source_t *source;
@@ -182,8 +214,11 @@ static obs_source_t *create_gdiplus(const char *file_path, const char *text,
 
 	obs_data_set_uint32(settings, S_BKCOLOR,
 			    obs_data_get_uint32(text_ss_settings, S_BKCOLOR));
-	obs_data_set_uint32(settings, S_BKOPACITY,
-			    obs_data_get_uint32(text_ss_settings, S_BKOPACITY));
+	obs_data_set_uint32(
+		settings, S_BKOPACITY,
+		obs_data_get_bool(text_ss_settings, S_LEGACY_BACKGROUND_ENABLED)
+			? 0
+			: obs_data_get_uint32(text_ss_settings, S_BKOPACITY));
 
 	source = obs_source_create_private("text_gdiplus", text, settings);
 
@@ -191,6 +226,63 @@ static obs_source_t *create_gdiplus(const char *file_path, const char *text,
 	obs_data_release(settings);
 
 	return source;
+}
+
+static obs_source_t *create_gdiplus_overlay_text(
+	const OverlayTextItem &item, obs_data_t *text_ss_settings)
+{
+	obs_data_t *settings = obs_data_create();
+	obs_data_t *font = obs_data_create();
+	obs_data_set_string(font, "face", modern_font_face());
+	obs_data_set_int(font, "size",
+			 static_cast<long long>(std::lround(item.font_size)));
+	obs_data_set_int(font, "flags", modern_font_flags(item.weight));
+	obs_data_set_string(font, "style", modern_font_style(item.weight));
+	obs_data_set_obj(settings, S_FONT, font);
+	obs_data_set_string(settings, S_TEXT, item.text.c_str());
+	obs_data_set_string(settings, S_ALIGN,
+			    item.alignment == OverlayTextAlignment::Center
+				    ? S_ALIGN_CENTER
+				    : S_ALIGN_LEFT);
+	obs_data_set_string(settings, S_VALIGN, S_VALIGN_TOP);
+	obs_data_set_uint32(settings, S_COLOR, 0xFFFFFF);
+	obs_data_set_uint32(settings, S_OPACITY, 100);
+	obs_data_set_bool(settings, S_GRADIENT, false);
+	obs_data_set_bool(settings, S_VERTICAL, false);
+	obs_data_set_bool(settings, S_OUTLINE, false);
+	obs_data_set_bool(settings, S_DROP_SHADOW, false);
+	obs_data_set_uint32(settings, S_OUTLINE_COLOR, 0x000000);
+	obs_data_set_uint32(settings, S_OUTLINE_OPACITY, 0);
+	obs_data_set_uint32(settings, S_OUTLINE_SIZE, 0);
+	obs_data_set_bool(settings, S_USE_FILE, false);
+	obs_data_set_bool(settings, S_CHATLOG_MODE, false);
+	obs_data_set_bool(settings, S_EXTENTS, false);
+	obs_data_set_bool(settings, S_EXTENTS_WRAP, false);
+	obs_data_set_int(settings, S_EXTENTS_CX, 0);
+	obs_data_set_int(settings, S_EXTENTS_CY, 0);
+	obs_data_set_int(settings, S_TRANSFORM, S_TRANSFORM_NONE);
+	obs_data_set_bool(settings, S_ANTIALIASING,
+			  obs_data_get_bool(text_ss_settings, S_ANTIALIASING));
+	obs_data_set_uint32(settings, S_BKCOLOR, 0x000000);
+	obs_data_set_uint32(settings, S_BKOPACITY, 0);
+
+	obs_source_t *source = obs_source_create_private(
+		"text_gdiplus", item.text.c_str(), settings);
+	obs_data_release(font);
+	obs_data_release(settings);
+	return source;
+}
+
+static obs_source_t *create_gdiplus(const char *file_path, const char *text,
+				    OverlayPreset overlay_preset,
+				    OverlayCanvas canvas,
+				    obs_data_t *text_ss_settings)
+{
+	if (!overlay_preset_is_modern(overlay_preset))
+		return create_gdiplus_legacy(file_path, text, text_ss_settings);
+	return overlay_create_slide_source(text, overlay_preset, canvas,
+					   text_ss_settings,
+					   create_gdiplus_overlay_text);
 }
 
 static void update_gdiplus_alignment(obs_source_t *transition,
@@ -462,4 +554,9 @@ void load_text_gdiplus_slideshow()
 
 	obs_register_source(&info);
 	obs_frontend_add_event_callback(obs_frontend_event_wrapper, NULL);
+}
+
+void unload_text_gdiplus_slideshow()
+{
+	obs_frontend_remove_event_callback(obs_frontend_event_wrapper, NULL);
 }

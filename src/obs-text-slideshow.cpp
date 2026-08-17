@@ -19,7 +19,11 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "obs-text-slideshow.h"
 #include <vector>
 #include <algorithm>
+#include <new>
 #include "files.h"
+#include "overlay-cue.h"
+#include "overlay-render.h"
+#include "slideshow-state.h"
 
 using std::vector;
 
@@ -90,7 +94,9 @@ void previous_slide_hotkey(void *data, obs_hotkey_id id, obs_hotkey_t *hotkey,
 }
 
 static obs_source_t *get_source(struct darray *array, const char *file_path,
-				const char *text)
+				const char *text, OverlayPreset overlay_preset,
+				OverlayCanvas canvas,
+				const LegacyBackgroundSettings &background)
 {
 	DARRAY(struct text_data) text_srcs;
 	obs_source_t *source = NULL;
@@ -100,13 +106,27 @@ static obs_source_t *get_source(struct darray *array, const char *file_path,
 	for (size_t i = 0; i < text_srcs.num; i++) {
 		const char *curr_file_path = text_srcs.array[i].file_path;
 		const char *curr_text = text_srcs.array[i].text;
+		const bool same_presentation =
+			text_srcs.array[i].overlay_preset == overlay_preset &&
+			text_srcs.array[i].canvas_width == canvas.width &&
+			text_srcs.array[i].canvas_height == canvas.height &&
+			text_srcs.array[i].legacy_background_enabled ==
+				background.enabled &&
+			(!background.enabled ||
+			 (text_srcs.array[i].legacy_background_color ==
+				  background.color &&
+			  text_srcs.array[i].legacy_background_opacity ==
+				  background.opacity_percent));
 
-		if (file_path && curr_file_path &&
-		    strcmp(file_path, curr_file_path) == 0) {
+		if (same_presentation && file_path && curr_file_path && text &&
+		    curr_text && strcmp(file_path, curr_file_path) == 0 &&
+		    strcmp(text, curr_text) == 0) {
 			source = text_srcs.array[i].source;
 			obs_source_get_ref(source);
 			break;
-		} else if (text && curr_text && strcmp(text, curr_text) == 0) {
+		} else if (same_presentation && !file_path && !curr_file_path &&
+			   text && curr_text &&
+			   strcmp(text, curr_text) == 0) {
 			source = text_srcs.array[i].source;
 			obs_source_get_ref(source);
 			break;
@@ -119,22 +139,64 @@ static obs_source_t *get_source(struct darray *array, const char *file_path,
 static void add_text_src(struct text_slideshow *text_ss, struct darray *array,
 			 const char *file_path, const char *text, uint32_t *cx,
 			 uint32_t *cy, obs_data_t *settings,
-			 text_source_create text_creator)
+			 text_source_create text_creator,
+			 OverlayPreset *active_preset, OverlayCanvas canvas,
+			 bool *full_canvas)
 {
 	DARRAY(struct text_data) new_text_data;
-	struct text_data data;
+	struct text_data data = {};
 	obs_source_t *new_source;
+	char *file_text = nullptr;
+	const char *raw_text = text;
+	if (!raw_text && file_path && *file_path) {
+		file_text = os_quick_read_utf8_file(file_path);
+		raw_text = file_text;
+	}
+	if (!raw_text)
+		raw_text = "";
+
+	const OverlayParsedCue cue =
+		overlay_resolve_cue(raw_text, *active_preset);
+	const OverlayCanvas presentation_canvas =
+		overlay_cue_requires_full_canvas(cue) ? canvas
+						      : OverlayCanvas{0, 0};
+	if (overlay_cue_requires_full_canvas(cue))
+		*full_canvas = true;
+	if (!cue.warning.empty())
+		blog(LOG_WARNING, "[obs-text-slideshow] %s",
+		     cue.warning.c_str());
+	const LegacyBackgroundSettings background =
+		overlay_legacy_background_from_settings(settings,
+						cue.effective_preset);
 
 	new_text_data.da = *array;
 
 	pthread_mutex_lock(&text_ss->mutex);
-	new_source = get_source(&text_ss->text_srcs.da, file_path, text);
+	new_source = get_source(&text_ss->text_srcs.da, file_path, raw_text,
+				cue.effective_preset, presentation_canvas,
+				background);
 	pthread_mutex_unlock(&text_ss->mutex);
 
 	if (!new_source)
-		new_source = get_source(&new_text_data.da, file_path, text);
-	if (!new_source)
-		new_source = (*text_creator)(file_path, text, settings);
+		new_source = get_source(&new_text_data.da, file_path, raw_text,
+					cue.effective_preset, presentation_canvas,
+					background);
+	if (!new_source) {
+		const bool modern = overlay_cue_requires_full_canvas(cue);
+		new_source = (*text_creator)(
+			modern ? nullptr : file_path,
+			modern ? cue.renderable_content.c_str() : text,
+			cue.effective_preset, presentation_canvas, settings);
+		if (new_source && background.enabled) {
+			obs_source_t *background_source =
+				overlay_create_legacy_background_source(
+					new_source, background);
+			if (background_source) {
+				obs_source_release(new_source);
+				new_source = background_source;
+			}
+		}
+	}
 
 	if (new_source) {
 		obs_source_update(new_source, settings);
@@ -142,20 +204,28 @@ static void add_text_src(struct text_slideshow *text_ss, struct darray *array,
 		uint32_t new_cx = obs_source_get_width(new_source);
 		uint32_t new_cy = obs_source_get_height(new_source);
 
-		if (file_path) {
-			data.file_path = bstrdup(file_path);
-			data.text = NULL;
-		} else if (text) {
-			data.file_path = NULL;
-			data.text = bstrdup(text);
-		}
+		data.file_path = file_path ? bstrdup(file_path) : nullptr;
+		data.text = bstrdup(raw_text);
+		data.dock_label = bstrdup(
+			(!cue.directive_present &&
+			 cue.effective_preset == OverlayPreset::Legacy &&
+			 file_path)
+				? file_path
+				: cue.dock_label.c_str());
 		data.source = new_source;
+		data.overlay_preset = cue.effective_preset;
+		data.canvas_width = presentation_canvas.width;
+		data.canvas_height = presentation_canvas.height;
+		data.legacy_background_enabled = background.enabled;
+		data.legacy_background_color = background.color;
+		data.legacy_background_opacity = background.opacity_percent;
 		da_push_back(new_text_data, &data);
 
-		if (text == NULL ||
-		    (strlen(text) > 0 && (new_cx == 0 || new_cy == 0))) {
+		if (!overlay_cue_requires_full_canvas(cue) &&
+		    (text == NULL ||
+		     (strlen(text) > 0 && (new_cx == 0 || new_cy == 0)))) {
 			pthread_mutex_lock(&text_ss->out_of_date_size_mutex);
-			text_ss->sources_out_of_date->insert(new_source);
+			text_ss->sources_out_of_date.insert(new_source);
 			pthread_mutex_unlock(&text_ss->out_of_date_size_mutex);
 		} else {
 			if (new_cx > *cx)
@@ -165,6 +235,7 @@ static void add_text_src(struct text_slideshow *text_ss, struct darray *array,
 		}
 	}
 
+	bfree(file_text);
 	*array = new_text_data.da;
 }
 
@@ -182,6 +253,10 @@ static void free_text_srcs(struct darray *array)
 			bfree(text_srcs.array[i].text);
 		}
 
+		if (text_srcs.array[i].dock_label) {
+			bfree(text_srcs.array[i].dock_label);
+		}
+
 		obs_source_release(text_srcs.array[i].source);
 	}
 
@@ -192,24 +267,30 @@ void text_ss_destroy(void *data)
 {
 	struct text_slideshow *text_ss = (text_slideshow *)data;
 
+	if (!text_ss)
+		return;
+
+	if (text_ss->transition)
+		obs_source_remove_active_child(text_ss->source,
+					       text_ss->transition);
 	obs_source_release(text_ss->transition);
 	free_text_srcs(&text_ss->text_srcs.da);
 	pthread_mutex_destroy(&text_ss->mutex);
 	pthread_cond_destroy(&text_ss->dock_get_texts);
 	pthread_mutex_destroy(&text_ss->out_of_date_size_mutex);
-	delete text_ss->sources_out_of_date;
-	bfree(text_ss);
+	delete text_ss;
 }
 
 static void get_texts(void *data, calldata_t *cd)
 {
-	vector<const char *> *texts =
-		(vector<const char *> *)calldata_ptr(cd, "texts");
+	vector<string> *texts = (vector<string> *)calldata_ptr(cd, "texts");
 	struct text_slideshow *text_ss = (text_slideshow *)data;
+	if (!texts)
+		return;
 
 	pthread_mutex_lock(&text_ss->mutex);
 
-	if (!text_ss->dock_can_get_texts) {
+	while (!text_ss->dock_can_get_texts) {
 		pthread_cond_wait(&text_ss->dock_get_texts, &text_ss->mutex);
 	}
 
@@ -217,11 +298,8 @@ static void get_texts(void *data, calldata_t *cd)
 	text_srcs.da = text_ss->text_srcs.da;
 
 	for (size_t i = 0; i < text_srcs.num; i++) {
-		if (text_srcs.array[i].text) {
-			texts->push_back(text_srcs.array[i].text);
-		} else if (text_srcs.array[i].file_path) {
-			texts->push_back(text_srcs.array[i].file_path);
-		}
+		if (text_srcs.array[i].dock_label)
+			texts->emplace_back(text_srcs.array[i].dock_label);
 	}
 
 	pthread_mutex_unlock(&text_ss->mutex);
@@ -243,6 +321,8 @@ static void do_transition(void *data, bool to_null)
 {
 	struct text_slideshow *text_ss = (text_slideshow *)data;
 	bool valid = item_valid(text_ss);
+	if (!text_ss->transition)
+		return;
 
 	if (valid && text_ss->use_cut) {
 		obs_transition_set(
@@ -284,14 +364,39 @@ static void dock_transition(void *data, calldata_t *cd)
 
 void *text_ss_create(obs_data_t *settings, obs_source_t *source)
 {
-	struct text_slideshow *text_ss =
-		(text_slideshow *)bzalloc(sizeof(*text_ss));
+	struct text_slideshow *text_ss = new (std::nothrow) text_slideshow{};
+	if (!text_ss)
+		return NULL;
 
 	text_ss->source = source;
 
 	text_ss->manual = false;
 	text_ss->paused = false;
 	text_ss->stop = false;
+
+	pthread_mutex_init_value(&text_ss->mutex);
+	if (pthread_mutex_init(&text_ss->mutex, NULL) != 0) {
+		delete text_ss;
+		return NULL;
+	}
+
+	if (pthread_cond_init(&text_ss->dock_get_texts, NULL) != 0) {
+		pthread_mutex_destroy(&text_ss->mutex);
+		delete text_ss;
+		return NULL;
+	}
+
+	pthread_mutex_lock(&text_ss->mutex);
+	text_ss->dock_can_get_texts = false;
+	pthread_mutex_unlock(&text_ss->mutex);
+
+	pthread_mutex_init_value(&text_ss->out_of_date_size_mutex);
+	if (pthread_mutex_init(&text_ss->out_of_date_size_mutex, NULL) != 0) {
+		pthread_cond_destroy(&text_ss->dock_get_texts);
+		pthread_mutex_destroy(&text_ss->mutex);
+		delete text_ss;
+		return NULL;
+	}
 
 	text_ss->play_pause_hotkey = obs_hotkey_register_source(
 		source, "SlideShow.PlayPause",
@@ -321,31 +426,6 @@ void *text_ss_create(obs_data_t *settings, obs_source_t *source)
 			 text_ss);
 	proc_handler_add(handler, "void dock_transition(int index)",
 			 dock_transition, text_ss);
-
-	pthread_mutex_init_value(&text_ss->mutex);
-	if (pthread_mutex_init(&text_ss->mutex, NULL) != 0) {
-		text_ss_destroy(text_ss);
-		return NULL;
-	}
-
-	if (pthread_cond_init(&text_ss->dock_get_texts, NULL) != 0) {
-		text_ss_destroy(text_ss);
-		return NULL;
-	}
-
-	pthread_mutex_lock(&text_ss->mutex);
-	text_ss->dock_can_get_texts = false;
-	pthread_mutex_unlock(&text_ss->mutex);
-
-	pthread_mutex_init_value(&text_ss->out_of_date_size_mutex);
-	if (pthread_mutex_init(&text_ss->out_of_date_size_mutex, NULL) != 0) {
-		text_ss_destroy(text_ss);
-		return NULL;
-	}
-
-	pthread_mutex_lock(&text_ss->out_of_date_size_mutex);
-	text_ss->sources_out_of_date = new unordered_set<obs_source_t *>();
-	pthread_mutex_unlock(&text_ss->out_of_date_size_mutex);
 
 	text_ss->settings = settings;
 
@@ -408,15 +488,26 @@ void text_ss_update(void *data, obs_data_t *settings,
 	size_t file_count;
 	const char *behavior;
 	const char *mode;
+	OverlayPreset overlay_preset;
+	OverlayPreset active_preset;
+	OverlayCanvas overlay_canvas;
+	bool full_canvas;
 
 	pthread_mutex_lock(&text_ss->mutex);
 	text_ss->dock_can_get_texts = false;
 	pthread_mutex_unlock(&text_ss->mutex);
+	pthread_mutex_lock(&text_ss->out_of_date_size_mutex);
+	text_ss->sources_out_of_date.clear();
+	pthread_mutex_unlock(&text_ss->out_of_date_size_mutex);
 
 	/* ------------------------------------- */
 	/* get settings data */
 
 	da_init(new_text_srcs);
+	overlay_preset = overlay_preset_from_settings(settings);
+	active_preset = overlay_preset;
+	overlay_canvas = overlay_current_canvas();
+	full_canvas = overlay_preset_is_modern(overlay_preset);
 
 	behavior = obs_data_get_string(settings, S_BEHAVIOR);
 
@@ -445,7 +536,7 @@ void text_ss_update(void *data, obs_data_t *settings,
 	text_ss->loop = obs_data_get_bool(settings, S_LOOP);
 	text_ss->hide = obs_data_get_bool(settings, S_HIDE);
 
-	if (!text_ss->tr_name || strcmp(tr_name, text_ss->tr_name) != 0)
+	if (text_ss->tr_name.empty() || text_ss->tr_name != tr_name)
 		new_tr = obs_source_create_private(tr_name, NULL, NULL);
 
 	new_duration = (uint32_t)obs_data_get_int(settings, S_SLIDE_TIME);
@@ -465,17 +556,14 @@ void text_ss_update(void *data, obs_data_t *settings,
 		text_array = obs_data_get_array(settings, S_TEXTS);
 		text_count = obs_data_array_count(text_array);
 
-		if (text_count > 0) {
-			text_ss->sources_out_of_date->clear();
-		}
-
 		for (size_t i = 0; i < text_count; i++) {
 			obs_data_t *item = obs_data_array_item(text_array, i);
 			const char *curr_text =
 				obs_data_get_string(item, "value");
 			add_text_src(text_ss, &new_text_srcs.da, NULL,
 				     curr_text, &cx, &cy, settings,
-				     text_creator);
+				     text_creator, &active_preset,
+				     overlay_canvas, &full_canvas);
 			obs_data_release(item);
 		}
 
@@ -500,7 +588,8 @@ void text_ss_update(void *data, obs_data_t *settings,
 			for (unsigned int i = 0; i < texts.size(); i++) {
 				add_text_src(text_ss, &new_text_srcs.da, NULL,
 					     texts[i], &cx, &cy, settings,
-					     text_creator);
+					     text_creator, &active_preset,
+					     overlay_canvas, &full_canvas);
 				bfree((void *)texts[i]);
 			}
 		}
@@ -540,7 +629,10 @@ void text_ss_update(void *data, obs_data_t *settings,
 					add_text_src(text_ss, &new_text_srcs.da,
 						     dir_path.array, NULL, &cx,
 						     &cy, settings,
-						     text_creator);
+						     text_creator,
+						     &active_preset,
+						     overlay_canvas,
+						     &full_canvas);
 				}
 
 				dstr_free(&dir_path);
@@ -548,7 +640,8 @@ void text_ss_update(void *data, obs_data_t *settings,
 			} else {
 				add_text_src(text_ss, &new_text_srcs.da, path,
 					     NULL, &cx, &cy, settings,
-					     text_creator);
+					     text_creator, &active_preset,
+					     overlay_canvas, &full_canvas);
 			}
 
 			obs_data_release(item);
@@ -581,6 +674,9 @@ void text_ss_update(void *data, obs_data_t *settings,
 	text_ss->tr_speed = new_speed;
 	text_ss->tr_name = tr_name;
 	text_ss->slide_time = (float)new_duration / 1000.0f;
+	text_ss->overlay_preset = overlay_preset;
+	text_ss->overlay_canvas = overlay_canvas;
+	text_ss->full_canvas = full_canvas;
 
 	text_ss->dock_can_get_texts = true;
 	pthread_cond_signal(&text_ss->dock_get_texts);
@@ -590,66 +686,85 @@ void text_ss_update(void *data, obs_data_t *settings,
 	/* ------------------------------------- */
 	/* clean up and restart transition */
 
-	if (old_tr)
+	if (old_tr) {
+		obs_source_remove_active_child(text_ss->source, old_tr);
 		obs_source_release(old_tr);
+	}
 	free_text_srcs(&old_text_srcs.da);
 
 	/* ------------------------- */
 
-	const char *res_str = obs_data_get_string(settings, S_CUSTOM_SIZE);
-	bool aspect_only = false, use_auto = true;
-	int cx_in = 0, cy_in = 0;
+	if (full_canvas) {
+		cx = overlay_canvas.width;
+		cy = overlay_canvas.height;
+	} else {
+		const char *res_str =
+			obs_data_get_string(settings, S_CUSTOM_SIZE);
+		bool aspect_only = false, use_auto = true;
+		int cx_in = 0, cy_in = 0;
 
-	if (strcmp(res_str, T_CUSTOM_SIZE_AUTO) != 0) {
+		if (strcmp(res_str, T_CUSTOM_SIZE_AUTO) != 0) {
 #ifdef _WIN32
-		int ret = sscanf_s(res_str, "%dx%d", &cx_in, &cy_in);
+			int ret = sscanf_s(res_str, "%dx%d", &cx_in, &cy_in);
 #else
-		int ret = sscanf(res_str, "%dx%d", &cx_in, &cy_in);
-#endif
-		if (ret == 2) {
-			aspect_only = false;
-			use_auto = false;
-		} else {
-#ifdef _WIN32
-			ret = sscanf_s(res_str, "%d:%d", &cx_in, &cy_in);
-#else
-			ret = sscanf(res_str, "%d:%d", &cx_in, &cy_in);
+			int ret = sscanf(res_str, "%dx%d", &cx_in, &cy_in);
 #endif
 			if (ret == 2) {
-				aspect_only = true;
+				aspect_only = false;
 				use_auto = false;
+			} else {
+#ifdef _WIN32
+				ret = sscanf_s(res_str, "%d:%d", &cx_in,
+					       &cy_in);
+#else
+				ret = sscanf(res_str, "%d:%d", &cx_in, &cy_in);
+#endif
+				if (ret == 2) {
+					aspect_only = true;
+					use_auto = false;
+				}
 			}
 		}
-	}
 
-	if (!use_auto) {
-		double cx_f = (double)cx;
-		double cy_f = (double)cy;
+		if (!use_auto) {
+			double cx_f = (double)cx;
+			double cy_f = (double)cy;
 
-		double old_aspect = cx_f / cy_f;
-		double new_aspect = (double)cx_in / (double)cy_in;
+			double old_aspect = cx_f / cy_f;
+			double new_aspect = (double)cx_in / (double)cy_in;
 
-		if (aspect_only) {
-			if (fabs(old_aspect - new_aspect) > EPSILON) {
-				if (new_aspect > old_aspect)
-					cx = (uint32_t)(cy_f * new_aspect);
-				else
-					cy = (uint32_t)(cx_f / new_aspect);
+			if (aspect_only) {
+				if (fabs(old_aspect - new_aspect) > EPSILON) {
+					if (new_aspect > old_aspect)
+						cx = (uint32_t)(cy_f * new_aspect);
+					else
+						cy = (uint32_t)(cx_f / new_aspect);
+				}
+			} else {
+				cx = (uint32_t)cx_in;
+				cy = (uint32_t)cy_in;
 			}
-		} else {
-			cx = (uint32_t)cx_in;
-			cy = (uint32_t)cy_in;
 		}
 	}
 
 	/* ------------------------- */
+
+	if (!text_ss->transition) {
+		blog(LOG_ERROR, "Failed to create transition source '%s'",
+		     tr_name);
+		return;
+	}
 
 	text_ss->cx = cx;
 	text_ss->cy = cy;
 	text_ss->cur_item = 0;
 	text_ss->elapsed = 0.0f;
 	obs_transition_set_size(text_ss->transition, cx, cy);
-	(*set_alignment)(text_ss->transition, settings);
+	if (overlay_preset_is_modern(overlay_preset))
+		obs_transition_set_alignment(text_ss->transition,
+					     OBS_ALIGN_CENTER);
+	else
+		(*set_alignment)(text_ss->transition, settings);
 	obs_transition_set_scale_type(text_ss->transition,
 				      OBS_TRANSITION_SCALE_ASPECT);
 
@@ -695,14 +810,34 @@ void text_ss_deactivate(void *data)
 
 static obs_source_t *get_transition(struct text_slideshow *text_ss)
 {
-	obs_source_t *tr;
+	obs_source_t *tr = NULL;
 
 	pthread_mutex_lock(&text_ss->mutex);
-	tr = text_ss->transition;
-	obs_source_get_ref(tr);
+	if (text_ss->transition)
+		tr = obs_source_get_ref(text_ss->transition);
 	pthread_mutex_unlock(&text_ss->mutex);
 
 	return tr;
+}
+
+static bool get_full_canvas(struct text_slideshow *text_ss,
+			    OverlayCanvas *overlay_canvas)
+{
+	pthread_mutex_lock(&text_ss->mutex);
+	const bool full_canvas = text_ss->full_canvas;
+	if (overlay_canvas)
+		*overlay_canvas = text_ss->overlay_canvas;
+	pthread_mutex_unlock(&text_ss->mutex);
+	return full_canvas;
+}
+
+static bool modern_canvas_changed(struct text_slideshow *text_ss)
+{
+	OverlayCanvas previous = {};
+	if (!get_full_canvas(text_ss, &previous))
+		return false;
+	const OverlayCanvas canvas = overlay_current_canvas();
+	return canvas.width != previous.width || canvas.height != previous.height;
 }
 
 static void text_ss_update_size(struct text_slideshow *text_ss)
@@ -713,14 +848,16 @@ static void text_ss_update_size(struct text_slideshow *text_ss)
 	// issue. This function serves as a workaround for this
 	// issue by retrieving the dimensions of the text source
 	// during a subsequent video render call for the text slideshow
+	if (get_full_canvas(text_ss, nullptr))
+		return;
 
-	if (text_ss->sources_out_of_date->size() > 0) {
-		pthread_mutex_lock(&text_ss->out_of_date_size_mutex);
+	pthread_mutex_lock(&text_ss->out_of_date_size_mutex);
+	if (!text_ss->sources_out_of_date.empty()) {
 		uint32_t max_x = 0;
 		uint32_t max_y = 0;
 
-		auto iter = text_ss->sources_out_of_date->begin();
-		while (iter != text_ss->sources_out_of_date->end()) {
+		auto iter = text_ss->sources_out_of_date.begin();
+		while (iter != text_ss->sources_out_of_date.end()) {
 			obs_source_t *source = *iter;
 
 			uint32_t new_x = obs_source_get_width(source);
@@ -745,7 +882,7 @@ static void text_ss_update_size(struct text_slideshow *text_ss)
 				max_y = new_y;
 			}
 
-			iter = text_ss->sources_out_of_date->erase(iter);
+			iter = text_ss->sources_out_of_date.erase(iter);
 		}
 
 		if (max_x > text_ss->cx) {
@@ -756,8 +893,8 @@ static void text_ss_update_size(struct text_slideshow *text_ss)
 			text_ss->cy = max_y;
 		}
 
-		pthread_mutex_unlock(&text_ss->out_of_date_size_mutex);
 	}
+	pthread_mutex_unlock(&text_ss->out_of_date_size_mutex);
 }
 
 void text_ss_video_render(void *data, gs_effect_t *effect)
@@ -777,14 +914,24 @@ void text_ss_video_render(void *data, gs_effect_t *effect)
 void text_ss_video_tick(void *data, float seconds)
 {
 	struct text_slideshow *text_ss = (text_slideshow *)data;
+	if (modern_canvas_changed(text_ss)) {
+		obs_data_t *settings =
+			obs_source_get_settings(text_ss->source);
+		if (settings) {
+			obs_source_update(text_ss->source, settings);
+			obs_data_release(settings);
+		}
+		return;
+	}
 
 	if (!text_ss->transition || !text_ss->slide_time)
 		return;
 
 	if (text_ss->restart_on_activate && text_ss->use_cut) {
 		text_ss->elapsed = 0.0f;
-		text_ss->cur_item =
-			text_ss->randomize ? random_text_src(text_ss) : 0;
+		text_ss->cur_item = text_ss->randomize && text_ss->text_srcs.num
+					    ? random_text_src(text_ss)
+					    : 0;
 		do_transition(text_ss, false);
 		text_ss->restart_on_activate = false;
 		text_ss->use_cut = false;
@@ -792,8 +939,9 @@ void text_ss_video_tick(void *data, float seconds)
 		return;
 	}
 
-	if (text_ss->pause_on_deactivate || text_ss->manual || text_ss->stop ||
-	    text_ss->paused)
+	if (!slideshow_should_advance(text_ss->pause_on_deactivate,
+				      text_ss->manual, text_ss->stop,
+				      text_ss->paused))
 		return;
 
 	/* ----------------------------------------------------- */
@@ -806,6 +954,7 @@ void text_ss_video_tick(void *data, float seconds)
 			obs_source_release(active_transition_source);
 			do_transition(text_ss, true);
 		}
+		return;
 	}
 
 	/* ----------------------------------------------------- */
@@ -833,8 +982,9 @@ void text_ss_video_tick(void *data, float seconds)
 			}
 			text_ss->cur_item = next;
 
-		} else if (++text_ss->cur_item >= text_ss->text_srcs.num) {
-			text_ss->cur_item = 0;
+		} else {
+			text_ss->cur_item = slideshow_next_index(
+				text_ss->cur_item, text_ss->text_srcs.num);
 		}
 
 		if (text_ss->text_srcs.num)
@@ -866,9 +1016,7 @@ text_ss_audio_render_(obs_source_t *transition, uint64_t *ts_out,
 			float *out = audio_output->output[mix].data[ch];
 			float *in = child_audio.output[mix].data[ch];
 
-			memcpy(out, in,
-			       AUDIO_OUTPUT_FRAMES * MAX_AUDIO_CHANNELS *
-				       sizeof(float));
+			memcpy(out, in, AUDIO_OUTPUT_FRAMES * sizeof(float));
 		}
 	}
 
@@ -920,6 +1068,8 @@ uint32_t text_ss_height(void *data)
 
 void ss_defaults(obs_data_t *settings)
 {
+	overlay_set_default_preset(settings);
+	overlay_set_default_legacy_background(settings);
 	obs_data_set_default_string(settings, S_TRANSITION, "fade");
 	obs_data_set_default_int(settings, S_SLIDE_TIME, 8000);
 	obs_data_set_default_int(settings, S_TR_SPEED, 700);
@@ -957,10 +1107,30 @@ static bool use_custom_delim_changed(obs_properties_t *props, obs_property_t *p,
 	return true;
 }
 
+static void set_legacy_background_visibility(obs_properties_t *props,
+					     bool visible)
+{
+	for (const char *name : {S_LEGACY_BACKGROUND_ENABLED,
+				 S_LEGACY_BACKGROUND_COLOR,
+				 S_LEGACY_BACKGROUND_OPACITY}) {
+		obs_property_t *property = obs_properties_get(props, name);
+		if (property)
+			obs_property_set_visible(property, visible);
+	}
+}
+
+static bool overlay_preset_changed(obs_properties_t *props, obs_property_t *,
+				   obs_data_t *settings)
+{
+	set_legacy_background_visibility(
+		props, overlay_preset_from_settings(settings) ==
+			       OverlayPreset::Legacy);
+	return true;
+}
+
 void ss_properites(void *data, obs_properties_t *props)
 {
 	struct text_slideshow *text_ss = (text_slideshow *)data;
-	struct obs_video_info ovi;
 	obs_property_t *p;
 	int cx;
 	int cy;
@@ -968,11 +1138,35 @@ void ss_properites(void *data, obs_properties_t *props)
 
 	/* ----------------- */
 
-	obs_get_video_info(&ovi);
-	cx = (int)ovi.base_width;
-	cy = (int)ovi.base_height;
+	const OverlayCanvas canvas = overlay_current_canvas();
+	cx = (int)canvas.width;
+	cy = (int)canvas.height;
 
 	/* ----------------- */
+	p = obs_properties_add_list(props, S_OVERLAY_PRESET, T_OVERLAY_PRESET,
+				    OBS_COMBO_TYPE_LIST,
+				    OBS_COMBO_FORMAT_STRING);
+	obs_property_list_add_string(p, T_OVERLAY_PRESET_LEGACY,
+				     OVERLAY_PRESET_LEGACY);
+	obs_property_list_add_string(p, T_OVERLAY_PRESET_HYMN_LYRICS,
+				     OVERLAY_PRESET_HYMN_LYRICS);
+	obs_property_list_add_string(p, T_OVERLAY_PRESET_SPEAKER,
+				     OVERLAY_PRESET_SPEAKER);
+	obs_property_list_add_string(p, T_OVERLAY_PRESET_QUOTE,
+				     OVERLAY_PRESET_QUOTE);
+	obs_property_set_modified_callback(p, overlay_preset_changed);
+	obs_properties_add_text(props, "hymn_slide_help", T_HYMN_HELP,
+				OBS_TEXT_INFO);
+	obs_properties_add_bool(props, S_LEGACY_BACKGROUND_ENABLED,
+				T_LEGACY_BACKGROUND_ENABLE);
+	obs_properties_add_color(props, S_LEGACY_BACKGROUND_COLOR,
+				 T_LEGACY_BACKGROUND_COLOR);
+	p = obs_properties_add_int_slider(
+		props, S_LEGACY_BACKGROUND_OPACITY,
+		T_LEGACY_BACKGROUND_OPACITY, 0, 100, 1);
+	obs_property_int_set_suffix(p, "%");
+	set_legacy_background_visibility(
+		props, !text_ss || text_ss->overlay_preset == OverlayPreset::Legacy);
 
 	p = obs_properties_add_bool(props, S_READ_SINGLE_FILE,
 				    T_USE_SINGLE_FILE);
@@ -1116,12 +1310,12 @@ void text_ss_next_slide(void *data)
 {
 	struct text_slideshow *text_ss = (text_slideshow *)data;
 
-	if (!text_ss->text_srcs.num ||
+	if (!text_ss->transition || !text_ss->text_srcs.num ||
 	    obs_transition_get_time(text_ss->transition) < 1.0f)
 		return;
 
-	if (++text_ss->cur_item >= text_ss->text_srcs.num)
-		text_ss->cur_item = 0;
+	text_ss->cur_item = slideshow_next_index(text_ss->cur_item,
+						 text_ss->text_srcs.num);
 
 	do_transition(text_ss, false);
 }
@@ -1130,25 +1324,21 @@ void text_ss_previous_slide(void *data)
 {
 	struct text_slideshow *text_ss = (text_slideshow *)data;
 
-	if (!text_ss->text_srcs.num ||
+	if (!text_ss->transition || !text_ss->text_srcs.num ||
 	    obs_transition_get_time(text_ss->transition) < 1.0f)
 		return;
 
-	if (text_ss->cur_item == 0)
-		text_ss->cur_item = text_ss->text_srcs.num - 1;
-	else
-		--text_ss->cur_item;
+	text_ss->cur_item = slideshow_previous_index(
+		text_ss->cur_item, text_ss->text_srcs.num);
 
 	do_transition(text_ss, false);
 }
 
 bool text_ss_reload(void *param, obs_source_t *source)
 {
-	UNUSED_PARAMETER(param);
-
 	const char *id = obs_source_get_id(source);
 
-	if (strcmp(id, (const char *)param) == 0) {
+	if (id && param && strcmp(id, (const char *)param) == 0) {
 		obs_data_t *settings = obs_source_get_settings(source);
 		obs_source_update(source, settings);
 		obs_data_release(settings);

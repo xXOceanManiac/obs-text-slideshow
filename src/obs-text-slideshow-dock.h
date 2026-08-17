@@ -19,8 +19,9 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #pragma once
 
 #include <obs-frontend-api.h>
-#include <QDockWidget>
+#include <QWidget>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "ui_obs-text-slideshow-dock.h"
@@ -32,7 +33,7 @@ struct slideshow_t {
 	int index;
 };
 
-class TextSlideshowDock : public QDockWidget {
+class TextSlideshowDock : public QWidget {
 	Q_OBJECT
 
 private:
@@ -50,7 +51,7 @@ private:
 	void updateSources(obs_source_t *scene_source, QComboBox *sourceBox,
 			   vector<obs_source_t *> &text_slideshows,
 			   struct slideshow_t *active_slideshow);
-	void updateTexts(QListWidget *textList, vector<const char *> &texts,
+	void updateTexts(QListWidget *textList, vector<std::string> &texts,
 			 struct slideshow_t *active_slideshow);
 	void previewTransition(QListWidgetItem *item);
 	void programTransition(QListWidgetItem *item);
@@ -58,11 +59,11 @@ private:
 	std::unique_ptr<Ui::TextSlideshowDock> ui;
 
 	vector<obs_source_t *> preview_text_slideshows;
-	vector<const char *> preview_texts;
+	vector<std::string> preview_texts;
 	struct slideshow_t preview_active_slideshow;
 
 	vector<obs_source_t *> program_text_slideshows;
-	vector<const char *> program_texts;
+	vector<std::string> program_texts;
 	struct slideshow_t program_active_slideshow;
 
 public:

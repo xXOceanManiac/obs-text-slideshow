@@ -27,6 +27,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <unordered_set>
 #include <vector>
 
+#include "overlay-preset.h"
+
 using std::string;
 using std::unordered_set;
 using std::vector;
@@ -76,6 +78,15 @@ using std::vector;
 #define T_MODE T_SS_("SlideMode")
 #define T_MODE_AUTO T_SS_("SlideMode.Auto")
 #define T_MODE_MANUAL T_SS_("SlideMode.Manual")
+#define T_OVERLAY_PRESET T_SS_("OverlayPreset")
+#define T_OVERLAY_PRESET_LEGACY T_SS_("OverlayPreset.Legacy")
+#define T_OVERLAY_PRESET_HYMN_LYRICS T_SS_("OverlayPreset.HymnLyrics")
+#define T_OVERLAY_PRESET_SPEAKER T_SS_("OverlayPreset.Speaker")
+#define T_OVERLAY_PRESET_QUOTE T_SS_("OverlayPreset.Quote")
+#define T_HYMN_HELP T_SS_("HymnHelp")
+#define T_LEGACY_BACKGROUND_ENABLE T_SS_("LegacyBackground.Enable")
+#define T_LEGACY_BACKGROUND_COLOR T_SS_("LegacyBackground.Color")
+#define T_LEGACY_BACKGROUND_OPACITY T_SS_("LegacyBackground.Opacity")
 
 #define T_USE_SINGLE_FILE T_SS_("ReadFromSingleFile")
 #define T_USE_CUSTOM_DELIM T_SS_("UseCustomDelim")
@@ -101,7 +112,14 @@ using std::vector;
 struct text_data {
 	char *file_path;
 	char *text;
+	char *dock_label;
 	obs_source_t *source;
+	OverlayPreset overlay_preset;
+	uint32_t canvas_width;
+	uint32_t canvas_height;
+	bool legacy_background_enabled;
+	uint32_t legacy_background_color;
+	uint8_t legacy_background_opacity;
 };
 
 enum behavior {
@@ -126,16 +144,19 @@ struct text_slideshow {
 	bool stop;
 	float slide_time;
 	uint32_t tr_speed;
-	const char *tr_name;
+	string tr_name;
 	obs_source_t *transition;
 
 	float elapsed;
 	size_t cur_item;
 
 	pthread_mutex_t out_of_date_size_mutex;
-	unordered_set<obs_source_t *> *sources_out_of_date;
+	unordered_set<obs_source_t *> sources_out_of_date;
 	uint32_t cx;
 	uint32_t cy;
+	OverlayPreset overlay_preset;
+	OverlayCanvas overlay_canvas;
+	bool full_canvas;
 
 	bool dock_can_get_texts;
 	pthread_cond_t dock_get_texts;
@@ -159,6 +180,8 @@ struct text_slideshow {
 };
 
 typedef obs_source_t *(*text_source_create)(const char *path, const char *text,
+					    OverlayPreset overlay_preset,
+					    OverlayCanvas canvas,
 					    obs_data_t *text_ss_settings);
 typedef void (*set_text_alignment)(obs_source_t *transition,
 				   obs_data_t *text_ss_settings);
