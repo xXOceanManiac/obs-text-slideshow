@@ -22,8 +22,9 @@ file(
                         "^[Ee][Xx][Tt]-[Mm][Ss]-.*\\.dll$"
                         "^[Hh][Vv][Ss][Ii][Ff][Ii][Ll][Ee][Tt][Rr][Uu][Ss][Tt]\\.dll$"
                         "^[Ww][Pp][Aa][Xx][Hh][Oo][Ll][Dd][Ee][Rr]\\.dll$"
-  POST_EXCLUDE_REGEXES ".*[\\\\/]Windows[\\\\/]System32[\\\\/].*"
-                         ".*[\\\\/]Windows[\\\\/]SysWOW64[\\\\/].*"
+  POST_EXCLUDE_REGEXES
+    ".*[\\\\/][Ww][Ii][Nn][Dd][Oo][Ww][Ss][\\\\/][Ss][Yy][Ss][Tt][Ee][Mm]32[\\\\/].*"
+    ".*[\\\\/][Ww][Ii][Nn][Dd][Oo][Ww][Ss][\\\\/][Ss][Yy][Ss][Ww][Oo][Ww]64[\\\\/].*"
 )
 
 message(STATUS "Resolved application runtime DLLs: ${resolved_dependencies}")
