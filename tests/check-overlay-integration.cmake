@@ -16,6 +16,8 @@ file(READ "${PROJECT_SOURCE_DIR}/src/obs-text-slideshow.cpp" slideshow)
 file(READ "${PROJECT_SOURCE_DIR}/src/obs-text-freetype2-slideshow.cpp" freetype)
 file(READ "${PROJECT_SOURCE_DIR}/src/obs-text-gdiplus-slideshow.cpp" gdiplus)
 file(READ "${PROJECT_SOURCE_DIR}/src/overlay-render.cpp" renderer)
+file(READ "${PROJECT_SOURCE_DIR}/tests/CMakeLists.txt" tests_cmake)
+file(READ "${PROJECT_SOURCE_DIR}/tests/copy-windows-runtime-dependencies.cmake" runtime_deployer)
 file(READ "${PROJECT_SOURCE_DIR}/src/overlay-cue.cpp" cue_parser)
 file(READ "${PROJECT_SOURCE_DIR}/src/overlay-preset.h" preset_header)
 
@@ -147,6 +149,32 @@ require_absent(
   "${renderer}"
   "obs_canvas_scene_create("
   "modern scene creation regressed to the deadlocking canvas-publication path"
+)
+
+require_contains(
+  "${tests_cmake}"
+  "$<TARGET_RUNTIME_DLLS:obs-text-slideshow-tests>"
+  "the Windows logic test does not deploy its modeled runtime DLLs"
+)
+require_contains(
+  "${tests_cmake}"
+  "COMMAND_EXPAND_LISTS"
+  "the modeled runtime DLL list cannot expand into copy arguments"
+)
+require_contains(
+  "${tests_cmake}"
+  "$<TARGET_FILE_DIR:OBS::libobs>"
+  "the runtime search path is not derived from the imported libobs target"
+)
+require_contains(
+  "${runtime_deployer}"
+  "GET_RUNTIME_DEPENDENCIES"
+  "private libobs runtime dependencies are not resolved recursively"
+)
+require_contains(
+  "${runtime_deployer}"
+  "if(unresolved_dependencies)"
+  "unresolved Windows runtime DLLs do not fail the build"
 )
 require_absent(
   "${renderer}"
